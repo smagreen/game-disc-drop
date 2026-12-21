@@ -8,3 +8,5 @@ coverage/
 .env
 .env.*
 .worktrees/
+dist-test/
+test-results/

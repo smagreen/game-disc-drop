@@ -83,6 +83,11 @@ async function start(): Promise<void> {
   }
   refit()
   app.renderer.on('resize', refit)
+  // Pixi only watches `resize`; some browsers report a rotation late or not at all there.
+  window.addEventListener('orientationchange', () => {
+    app.resize()
+    refit()
+  })
 
   if (import.meta.env.DEV) {
     const params = new URLSearchParams(location.search)
@@ -121,6 +126,10 @@ async function start(): Promise<void> {
     frames: frameQueue.schedule,
   })
   const game = controller
+  // Test hook for the Playwright smoke test: never present in a production build.
+  if (import.meta.env.MODE !== 'production') {
+    ;(window as unknown as { __discDrop: unknown }).__discDrop = { controller: game, getFit: () => fit }
+  }
   bindInput(app.canvas, () => fit, game.input)
 
   /** The last game's settings, for Play again and Restart. */
