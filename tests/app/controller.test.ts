@@ -44,6 +44,7 @@ interface FakeAnimator extends Animator {
   /** `busy` reads true this many more times. */
   busyReads: number
   transferCbs: ((e: TransferEvent) => void)[]
+  landCbs: ((e: TransferEvent) => void)[]
   trayCbs: ((disc: string) => void)[]
 }
 
@@ -52,6 +53,7 @@ function fakeAnimator(): FakeAnimator {
     pushed: [],
     busyReads: 0,
     transferCbs: [],
+    landCbs: [],
     trayCbs: [],
     push: (events) => a.pushed.push(...events),
     tick: () => {},
@@ -62,6 +64,8 @@ function fakeAnimator(): FakeAnimator {
     },
     onComputerTrayArrival: (cb) => a.trayCbs.push(cb),
     onTransfer: (cb) => a.transferCbs.push(cb),
+    onLand: (cb) => a.landCbs.push(cb),
+    reset: vi.fn(),
   }
   return a
 }
@@ -213,7 +217,7 @@ describe('controller', () => {
   })
 
   it('ignores rotation after an out-of-order loss mid-drag, and reports the end', async () => {
-    const { c } = rig()
+    const { c, hud } = rig()
     const over: Status[] = []
     c.onOver((s) => over.push(s))
     // pA2 waits in dial 5's 234 deg slot, just short of the tray exit, ahead of pA1
@@ -235,9 +239,28 @@ describe('controller', () => {
     expect(c.state.active).toBeNull()
     expect(input(c).grab(1)).toBe(false)
 
+    expect(hud.setTurn).toHaveBeenLastCalledWith('over')
+
     await vi.advanceTimersByTimeAsync(5 * FRAME_MS)
     expect(over).toHaveLength(1)
     expect(over[0]).toMatchObject({ kind: 'over', winner: 'computer' })
+    expect(hud.announce).toHaveBeenLastCalledWith('You lose', expect.any(Number))
+  })
+
+  it('stops: an abandoned game plays no computer turn and reports no end', async () => {
+    const { c, requestMove } = rig()
+    const over: Status[] = []
+    c.onOver((st) => over.push(st))
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    playerTurn(c)
+    c.stop()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(c.phase).toBe('over')
+    expect(input(c).grab(2)).toBe(false)
+    // the request already in flight is ignored: nothing is turned, no retry is asked
+    expect(requestMove).toHaveBeenCalledTimes(1)
+    expect(c.state.toMove).toBe('computer')
+    expect(over).toHaveLength(0)
   })
 
   it('waits for the animator to settle before reporting the end', async () => {
@@ -354,10 +377,15 @@ describe('controller', () => {
       from: { kind: 'slot', side: 'player', dial: 5, slot: 3 },
       to,
     })
+    // a channel transfer clacks as it starts; a tray drop thunks when it lands
     for (const cb of animator.transferCbs) cb(transfer({ kind: 'slot', side: 'player', dial: 2, slot: 0 }))
+    for (const cb of animator.landCbs) cb(transfer({ kind: 'slot', side: 'player', dial: 2, slot: 0 }))
     expect(sfx.clack).toHaveBeenCalledTimes(1)
     expect(sfx.thunk).not.toHaveBeenCalled()
     for (const cb of animator.transferCbs) cb(transfer({ kind: 'tray', side: 'player' }))
+    expect(sfx.clack).toHaveBeenCalledTimes(1)
+    expect(sfx.thunk).not.toHaveBeenCalled()
+    for (const cb of animator.landCbs) cb(transfer({ kind: 'tray', side: 'player' }))
     expect(sfx.thunk).toHaveBeenCalledTimes(1)
     for (const cb of animator.trayCbs) cb('cA1')
     expect(sfx.remoteThunk).toHaveBeenCalledTimes(1)

@@ -255,6 +255,42 @@ describe('createAnimator', () => {
     expect(Math.max(...ys)).toBeLessThanOrEqual(trayPoint(0, total).y + 1e-9)
   })
 
+  it('reports a landing when the drop finishes, not when it starts', () => {
+    const s = playerGame()
+    s.chutes.player.left.shift()
+    s.faces.player[5][3] = 'pA1'
+    const a = createAnimator(() => s, fakeLayer(), { reducedMotion: false })
+    const log: string[] = []
+    let now = 0
+    a.onTransfer((e) => log.push(`start ${e.disc} ${now}`))
+    a.onLand((e) => log.push(`land ${e.disc} ${e.to.kind} ${now}`))
+    a.push(turn(s, 5, 10))
+    while (a.busy && now < 2000) {
+      a.tick(5)
+      now += 5
+    }
+    // one drop of DROP_MS (180): it starts in the first tick and lands at 180 ms
+    expect(log).toEqual(['start pA1 0', 'land pA1 tray 175'])
+  })
+
+  it('forgets queued and running drops on reset', () => {
+    const s = playerGame()
+    const layer = fakeLayer()
+    const a = createAnimator(() => s, layer, { reducedMotion: false })
+    const landed: string[] = []
+    a.onLand((e) => landed.push(e.disc))
+    a.push(turn(s, 1, 360))
+    a.tick(20)
+    expect(a.busy).toBe(true)
+    a.reset()
+    expect(a.busy).toBe(false)
+    a.tick(1000)
+    expect(landed).toEqual([])
+    for (const d of Object.values(s.discs)) {
+      if (d.owner === 'player') close(layer.pos.get(d.id), engineLocation(s, d.id))
+    }
+  })
+
   it('starts the next drop when the previous is half done', () => {
     const s = playerGame()
     const layer = fakeLayer()

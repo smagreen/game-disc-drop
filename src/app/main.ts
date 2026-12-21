@@ -1,30 +1,40 @@
-// A Beginner game against the computer on the animated board.
-// Dev-only debugging:
+// Disc Drop: the title screen, level setup, the game on the animated board, and
+// the end screen. Dev-only debugging:
 //   ?debug=drop|chain|tray&t=ms   set up a drop, run the animation for t ms, then freeze
+//   ?screen=setup|howto|game|end  open straight on that screen (for screenshots);
+//                                 with end, &result=win|lose|draw
 import { Application, UPDATE_PRIORITY } from 'pixi.js'
 import { applyRotation, BOARD, createGame, createRng, endTurn, startTurn } from '../engine'
-import type { DialId, GameState } from '../engine'
+import type { DialId, GameState, Level, Num, Status } from '../engine'
 import { requestMove } from '../ai/client'
+import { chooseHardOrder } from '../ai/loading'
 import { createAnimator } from '../render/animator'
 import { createBoardView } from '../render/boardView'
 import type { BoardView } from '../render/boardView'
-import { fitBoard } from '../render/layout'
 import type { Fit } from '../render/layout'
-import type { Sfx } from '../ui/audio'
-import type { Hud } from '../ui/hud'
+import { createSfx } from '../ui/audio'
+import { createHud, hudLayout } from '../ui/hud'
 import { bindInput } from '../ui/input'
-import { createController } from './controller'
+import { loadPrefs, savePrefs } from '../ui/prefs'
+import {
+  createEndScreen,
+  createHowToScreen,
+  createScreenHost,
+  createSetupScreen,
+  createTitleScreen,
+} from '../ui/screens'
+import { endText } from '../ui/text'
+import '../ui/styles.css'
+import { createController, RESULT_MS } from './controller'
 import { createFrameQueue } from './frames'
 import type { Controller } from './controller'
 
 const DIALS: readonly DialId[] = [1, 2, 3, 4, 5]
+const NUMS: readonly Num[] = [1, 2, 3, 4, 5]
 
 async function start(): Promise<void> {
   const host = document.querySelector<HTMLDivElement>('#app')
   if (!host) return
-  document.body.style.margin = '0'
-  document.body.style.background = '#0d1117'
-  document.body.style.overflow = 'hidden'
 
   const app = new Application()
   await app.init({
@@ -40,10 +50,36 @@ async function start(): Promise<void> {
   const board = createBoardView(app, BOARD, { reducedMotion })
   app.stage.addChild(board.root)
 
-  let fit: Fit = fitBoard(app.screen.width, app.screen.height)
+  const prefs = loadPrefs()
+  const sfx = createSfx(prefs.muted)
+  const rng = createRng(randomSeed())
+  const screens = createScreenHost(host)
+
+  // The controller is made below; the HUD buttons only fire once a game is shown.
+  let controller: Controller | null = null
+  const hud = createHud(host, {
+    onMute: () => setMuted(!prefs.muted),
+    onRestart: () => playAgain(),
+    onMenu: () => {
+      controller?.stop()
+      showTitle()
+    },
+  })
+  hud.setMuted(prefs.muted)
+
+  const setMuted = (m: boolean): void => {
+    prefs.muted = m
+    sfx.setMuted(m)
+    hud.setMuted(m)
+    savePrefs(prefs)
+  }
+
+  let fit: Fit = hudLayout(app.screen.width, app.screen.height).fit
   const refit = (): void => {
-    fit = fitBoard(app.screen.width, app.screen.height)
+    const l = hudLayout(app.screen.width, app.screen.height)
+    fit = l.fit
     board.setFit(fit)
+    hud.layout(l)
   }
   refit()
   app.renderer.on('resize', refit)
@@ -57,12 +93,20 @@ async function start(): Promise<void> {
     }
   }
 
-  // The animator reads the controller's live state; the controller is made just below.
-  // One persistent listener drains the controller's frame callbacks, at high priority
-  // so new events are pushed before the animator ticks in the same frame.
+  // Browsers only allow audio after a user gesture.
+  const unlockAudio = (): void => sfx.unlock()
+  window.addEventListener('pointerdown', unlockAudio, { capture: true })
+  window.addEventListener('keydown', unlockAudio, { capture: true })
+
+  // A board to look at behind the menus before any game has started.
+  let preview: GameState | null = createGame({ level: prefs.lastLevel === 'normal' ? 'normal' : 'beginner', seed: 1 })
+  board.discs.sync(preview)
+
+  // The animator reads the controller's live state. One persistent listener drains the
+  // controller's frame callbacks, at high priority so new events are pushed before the
+  // animator ticks in the same frame.
   const frameQueue = createFrameQueue()
   app.ticker.add(() => frameQueue.drain(performance.now()), undefined, UPDATE_PRIORITY.HIGH)
-  let controller: Controller | null = null
   const animator = createAnimator(() => controller!.state, board.discs, {
     reducedMotion,
     effects: board.fx,
@@ -71,74 +115,110 @@ async function start(): Promise<void> {
     view: board,
     animator,
     ai: { requestMove },
-    hud: createTextHud(host),
-    sfx: silentSfx,
-    rng: createRng(randomSeed()),
+    hud,
+    sfx,
+    rng,
     frames: frameQueue.schedule,
   })
-  controller.start({ level: 'beginner', seed: randomSeed() })
-  bindInput(app.canvas, () => fit, controller.input)
+  const game = controller
+  bindInput(app.canvas, () => fit, game.input)
+
+  /** The last game's settings, for Play again and Restart. */
+  let last: { level: Level; computerOrder?: Num[] } = { level: prefs.lastLevel }
+  let endTimer = 0
+
+  const startGame = (level: Level, computerOrder?: Num[]): void => {
+    clearTimeout(endTimer)
+    last = { level, computerOrder }
+    prefs.lastLevel = level
+    savePrefs(prefs)
+    screens.show(null)
+    hud.show(level)
+    preview = null
+    game.start(
+      level === 'expert'
+        ? { level, seed: randomSeed(), playerOrder: chooseHardOrder(rng), computerOrder }
+        : { level, seed: randomSeed() },
+    )
+  }
+
+  /** Same level, new seed; Expert keeps the order the player gave the computer. */
+  const playAgain = (): void => startGame(last.level, last.computerOrder)
+
+  const showTitle = (): void => {
+    clearTimeout(endTimer)
+    hud.hide()
+    screens.show(
+      createTitleScreen({
+        lastLevel: prefs.lastLevel,
+        onLevel: (level) => (level === 'expert' ? showSetup() : startGame(level)),
+        onHowTo: showHowTo,
+      }),
+    )
+  }
+
+  const showHowTo = (): void => screens.show(createHowToScreen({ onBack: showTitle }))
+
+  const showSetup = (): void => {
+    const setup = createSetupScreen({
+      initialOrder: last.computerOrder ?? rng.shuffle(NUMS),
+      rng,
+      onStart: (order) => startGame('expert', order),
+      onBack: showTitle,
+    })
+    screens.show(setup.el)
+  }
+
+  const showEnd = (status: Status, level: Level): void => {
+    const { title, detail } = endText(status, 'player', level)
+    const winner = status.kind === 'over' ? status.winner : null
+    const outcome = winner === 'player' ? 'win' : winner === null ? 'draw' : 'lose'
+    screens.show(createEndScreen({ title, detail, outcome, onAgain: playAgain, onMenu: showTitle }))
+  }
+
+  game.onOver((status) => {
+    const level = game.state.level
+    endTimer = window.setTimeout(() => showEnd(status, level), RESULT_MS)
+  })
 
   app.ticker.add((ticker) => {
-    animator.tick(ticker.deltaMS)
+    if (!preview) animator.tick(ticker.deltaMS)
     board.tick(ticker.deltaMS)
   })
+
+  let opened = false
+  if (import.meta.env.DEV) opened = devScreen(new URLSearchParams(location.search))
+  if (!opened) showTitle()
+
+  /** Dev only: open on a given screen for screenshots. */
+  function devScreen(params: URLSearchParams): boolean {
+    const which = params.get('screen')
+    if (which === 'setup') showSetup()
+    else if (which === 'howto') showHowTo()
+    else if (which === 'game' || which === 'end') {
+      const level = (params.get('level') as Level | null) ?? 'beginner'
+      if (level === 'expert') startGame(level, rng.shuffle(NUMS))
+      else startGame(level)
+      if (which === 'end') {
+        const result = params.get('result')
+        const status: Status =
+          result === 'draw'
+            ? { kind: 'over', winner: null, reason: { type: 'noProgress' } }
+            : result === 'lose'
+              ? { kind: 'over', winner: 'computer', reason: { type: 'outOfOrder', side: 'player', disc: 'pA3', expected: 2 } }
+              : { kind: 'over', winner: 'player', reason: { type: 'allHome', side: 'player' } }
+        game.stop()
+        hud.setTurn('over')
+        showEnd(status, level)
+      }
+    } else return false
+    return true
+  }
 }
 
 /** The only use of Math.random: picking seeds (global constraint). */
 function randomSeed(): number {
   return Math.floor(Math.random() * 0x7fffffff)
-}
-
-const silentSfx: Sfx = {
-  tick() {},
-  clack() {},
-  thunk() {},
-  remoteThunk() {},
-  setMuted() {},
-}
-
-/** A stand-in HUD (Task 13 replaces it): plain text over the board. */
-function createTextHud(host: HTMLElement): Hud {
-  const box = document.createElement('div')
-  box.style.cssText =
-    'position:fixed;top:8px;left:0;right:0;text-align:center;pointer-events:none;' +
-    'font:14px system-ui,sans-serif;color:#bdf2ff;text-shadow:0 0 6px #000'
-  const banner = document.createElement('div')
-  banner.style.cssText = 'font-size:20px;font-weight:600;min-height:26px'
-  const status = document.createElement('div')
-  box.append(banner, status)
-  host.appendChild(box)
-
-  let turn = ''
-  let tray = 0
-  let countdown: number | null = null
-  let bannerTimer = 0
-  const render = (): void => {
-    const parts = [turn, `Computer's tray: ${tray}/5`]
-    if (countdown !== null) parts.push(`Draw in ${countdown} turns`)
-    status.textContent = parts.filter(Boolean).join('  ·  ')
-  }
-  return {
-    setTurn(t) {
-      turn = t === 'you' ? 'Your turn' : t === 'thinking' ? 'Computer is thinking…' : "Computer's turn"
-      render()
-    },
-    announce(text, ms) {
-      banner.textContent = text
-      clearTimeout(bannerTimer)
-      bannerTimer = window.setTimeout(() => (banner.textContent = ''), ms)
-    },
-    setComputerTray(discs) {
-      tray = discs.length
-      render()
-    },
-    setDrawCountdown(n) {
-      countdown = n
-      render()
-    },
-    setMuted() {},
-  }
 }
 
 /** Dev only: set up a drop on a fresh game, run `t` ms of animation, then freeze. */

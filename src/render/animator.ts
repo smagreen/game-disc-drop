@@ -23,6 +23,10 @@ export interface Animator {
   onComputerTrayArrival(cb: (disc: string) => void): void
   /** Fired when a player transfer starts animating (for audio). */
   onTransfer(cb: (e: TransferEvent) => void): void
+  /** Fired when a player transfer's drop reaches its target (before any tray bounce). */
+  onLand(cb: (e: TransferEvent) => void): void
+  /** Drop every queued and running animation (a new game is starting). */
+  reset(): void
 }
 
 /** Optional visual extras, called only without reduced motion. */
@@ -102,6 +106,7 @@ export function createAnimator(
   let held = new Set<string>()
   const trayCbs: ((disc: string) => void)[] = []
   const transferCbs: ((e: TransferEvent) => void)[] = []
+  const landCbs: ((e: TransferEvent) => void)[] = []
 
   const playerTotal = (s: GameState): number =>
     Object.values(s.discs).filter((d) => d.owner === 'player').length
@@ -223,6 +228,7 @@ export function createAnimator(
       if (!job.bouncing) {
         job.elapsed += dt
         if (job.elapsed < job.duration) continue
+        for (const cb of landCbs) cb(job.ev)
         const landsInTray = job.ev.to.kind === 'tray'
         if (landsInTray) {
           const p = endPose(job.ev)
@@ -300,6 +306,15 @@ export function createAnimator(
     },
     onTransfer(cb) {
       transferCbs.push(cb)
+    },
+    onLand(cb) {
+      landCbs.push(cb)
+    },
+    reset() {
+      queue.length = 0
+      active.length = 0
+      for (const id of held) discs.release(id)
+      held = new Set()
     },
   }
 }

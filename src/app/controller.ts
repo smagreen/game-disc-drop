@@ -10,6 +10,7 @@ import type { Animator } from '../render/animator'
 import type { BoardView } from '../render/boardView'
 import type { Sfx } from '../ui/audio'
 import type { Hud } from '../ui/hud'
+import { endText } from '../ui/text'
 import type { InputHandlers } from '../ui/input'
 import type { FrameScheduler } from './frames'
 
@@ -36,6 +37,8 @@ export interface Controller {
   /** For bindInput. */
   readonly input: InputHandlers
   onOver(cb: (s: Status) => void): void
+  /** Abandon the current game (e.g. back to the menu): nothing more happens in it. */
+  stop(): void
 }
 
 export const INTRO_MS = 1200
@@ -46,25 +49,15 @@ export const MAX_MOVE_RETRIES = 3
 /** The forced move: always counted, since the dial ends somewhere new. */
 const FORCED_SWEEP_DEG = 10
 const TICK_EVERY_DEG = 10
-const DRAW_COUNTDOWN_FROM = 20
-const RESULT_MS = 5000
+/** The HUD counts down the last 10 turns before a draw. */
+const DRAW_COUNTDOWN_FROM = DRAW_AFTER_TURNS - 10
+/** How long the result is announced over the board before the end screen opens. */
+export const RESULT_MS = 1500
 const DIALS: readonly DialId[] = [1, 2, 3, 4, 5]
 
 const easeInOut = (t: number): number => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2)
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-
-function resultText(s: Status): string {
-  if (s.kind !== 'over') return ''
-  const r = s.reason
-  if (r.type === 'noProgress') return 'Draw: no disc reached a tray in 30 turns'
-  if (r.type === 'outOfOrder') {
-    return r.side === 'player'
-      ? `Out of order (${r.expected} was next): computer wins`
-      : 'The computer dropped a disc out of order: you win!'
-  }
-  return r.side === 'player' ? 'All home: you win!' : 'The computer got all its discs home'
-}
 
 export function createController(deps: ControllerDeps): Controller {
   const { view, animator, ai, hud, sfx, rng } = deps
@@ -85,7 +78,9 @@ export function createController(deps: ControllerDeps): Controller {
   const isOver = (): boolean => current().status.kind === 'over'
 
   animator.onTransfer((e) => {
-    sfx.clack()
+    if (e.to.kind !== 'tray') sfx.clack()
+  })
+  animator.onLand((e) => {
     if (e.to.kind === 'tray') sfx.thunk()
   })
   animator.onComputerTrayArrival(() => sfx.remoteThunk())
@@ -118,6 +113,7 @@ export function createController(deps: ControllerDeps): Controller {
 
   const finishGame = (): void => {
     phase = 'over'
+    hud.setTurn('over')
     const g = game
     const whenSettled = (): void => {
       if (g !== game) return
@@ -125,8 +121,8 @@ export function createController(deps: ControllerDeps): Controller {
         frames(whenSettled)
         return
       }
-      const status = current().status
-      hud.announce(resultText(status), RESULT_MS)
+      const { status, level } = current()
+      hud.announce(endText(status, 'player', level).title, RESULT_MS)
       for (const cb of overCbs) cb(status)
     }
     frames(whenSettled)
@@ -266,6 +262,7 @@ export function createController(deps: ControllerDeps): Controller {
       state = createGame(opts)
       phase = 'intro'
       playerHolding = false
+      animator.reset()
       syncDials()
       view.discs.sync(state)
       hud.setComputerTray([])
@@ -285,6 +282,11 @@ export function createController(deps: ControllerDeps): Controller {
     input,
     onOver(cb) {
       overCbs.push(cb)
+    },
+    stop() {
+      game++
+      phase = 'over'
+      playerHolding = false
     },
   }
 }
