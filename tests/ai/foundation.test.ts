@@ -4,7 +4,7 @@ import type { Disc, GameState, Num, Side } from '../../src/engine'
 import { generateMoves } from '../../src/ai/moves'
 import { observe, toSoloState } from '../../src/ai/observation'
 import { score } from '../../src/ai/evaluate'
-import { simulate } from '../../src/ai/simulate'
+import { simulate, simulateMoves } from '../../src/ai/simulate'
 
 function midGame(): GameState {
   const s = createGame({ level: 'normal', seed: 3 })
@@ -91,6 +91,35 @@ describe('simulate', () => {
     expect(state.toMove).toBe('computer')
   })
 
+  it('simulateMoves matches simulate move by move', () => {
+    let checked = 0
+    let moved = 0
+    for (const seed of [1, 2, 3, 4]) {
+      const s = createGame({ level: 'normal', seed })
+      const take = (side: Side, chute: 'left' | 'right'): string | null =>
+        s.chutes[side][chute].shift() ?? null
+      s.faces.player[2][0] = take('player', 'left')
+      s.faces.player[3][0] = take('player', 'left')
+      s.faces.player[4][1] = take('player', 'left')
+      s.faces.player[5][2] = take('player', 'right')
+      s.faces.computer[2][1] = take('computer', 'left')
+      s.faces.computer[4][0] = take('computer', 'right')
+      s.rotation = { 1: 10 * seed, 2: 25 * seed, 3: -40 * seed, 4: 15 * seed, 5: -10 * seed }
+      if (s.status.kind !== 'playing') continue
+      s.rotation[3] += 2.5 // off-grid start angle
+      const moves = generateMoves(observe(s, s.toMove))
+      const before = cloneState(s)
+      const got = simulateMoves(s, s.toMove, moves)
+      expect(s).toEqual(before)
+      expect(got.map((r) => r.move)).toEqual(moves)
+      got.forEach((r, i) => expect(r.state).toEqual(simulate(s, s.toMove, moves[i]!).state))
+      checked++
+      if (got.some((r) => JSON.stringify(r.state.faces) !== JSON.stringify(s.faces))) moved++
+    }
+    expect(checked).toBeGreaterThan(2)
+    expect(moved).toBeGreaterThan(2) // the sweeps really transfer discs
+  })
+
   it('throws when it is not the side to move', () => {
     const s = createGame({ level: 'beginner', seed: 1 })
     const other: Side = s.toMove === 'player' ? 'computer' : 'player'
@@ -147,6 +176,36 @@ describe('score', () => {
     })
     expect(score(withTray, 'computer')).toBeGreaterThan(score(base, 'computer'))
     expect(score(wrong, 'computer')).toBeLessThan(score(base, 'computer'))
+  })
+
+  it('scores a better-aligned next-needed disc higher', () => {
+    // Dial 2 slot 0 sits at 30° + rotation; its nearest exit is 120° (to dial 3).
+    const at = (rotation: number): number =>
+      score(
+        solo((s, add) => {
+          s.faces.computer[2][0] = add(1)
+          s.rotation[2] = rotation
+        }),
+        'computer',
+      )
+    expect(at(80)).toBeGreaterThan(at(60)) // 10° from the exit vs 30°
+    expect(at(60)).toBeGreaterThan(at(0)) // 30° vs 90° (outside the window)
+    expect(at(0)).toBe(at(-30))
+  })
+
+  it('scores an empty downstream slot at the entry above none', () => {
+    // Disc 10° short of dial 2's exit to dial 3 (entry 310°); dial 3 slot 1 sits at 310°.
+    const withDial3 = (fill: boolean): number =>
+      score(
+        solo((s, add) => {
+          s.faces.computer[2][0] = add(1)
+          s.rotation[2] = 80
+          s.rotation[3] = 40
+          if (fill) s.faces.computer[3][1] = add(3)
+        }),
+        'computer',
+      )
+    expect(withDial3(false)).toBeGreaterThan(withDial3(true))
   })
 
   it('orders loss < playing < win, and draw is 0', () => {
