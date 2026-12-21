@@ -1,8 +1,9 @@
 // Runs a game: the player's turns from input, the computer's turns from the AI,
 // and keeps the board view, animator, HUD and sound in step with the engine.
-import { applyRotation, canTurn, createGame, endTurn, startTurn } from '../engine'
+import { applyRotation, canTurn, createGame, DRAW_AFTER_TURNS, endTurn, startTurn } from '../engine'
 import type { CreateOptions, DialId, GameEvent, GameState, Rng, Status } from '../engine'
 import type { requestMove } from '../ai/client'
+import { chooseMove } from '../ai/levels'
 import type { Move } from '../ai/moves'
 import { observe } from '../ai/observation'
 import type { Animator } from '../render/animator'
@@ -10,12 +11,12 @@ import type { BoardView } from '../render/boardView'
 import type { Sfx } from '../ui/audio'
 import type { Hud } from '../ui/hud'
 import type { InputHandlers } from '../ui/input'
+import type { FrameScheduler } from './frames'
+
+export type { FrameScheduler } from './frames'
 
 /** `intro` is the first-mover announcement, before play starts. */
 export type Phase = 'intro' | 'playerTurn' | 'computerThinking' | 'computerTurning' | 'over'
-
-/** Calls `cb` once, on the next frame, with a timestamp in ms (like requestAnimationFrame). */
-export type FrameScheduler = (cb: (nowMs: number) => void) => void
 
 export interface ControllerDeps {
   view: BoardView
@@ -40,8 +41,11 @@ export interface Controller {
 export const INTRO_MS = 1200
 export const MIN_THINK_MS = 600
 export const COMPUTER_DEG_PER_S = 120
+/** Fresh AI requests after a move that did not count, before a forced move. */
+export const MAX_MOVE_RETRIES = 3
+/** The forced move: always counted, since the dial ends somewhere new. */
+const FORCED_SWEEP_DEG = 10
 const TICK_EVERY_DEG = 10
-const DRAW_AFTER_TURNS = 30
 const DRAW_COUNTDOWN_FROM = 20
 const RESULT_MS = 5000
 const DIALS: readonly DialId[] = [1, 2, 3, 4, 5]
@@ -146,7 +150,7 @@ export function createController(deps: ControllerDeps): Controller {
       phase = 'playerTurn'
       hud.setTurn('you')
     } else {
-      void computerTurn()
+      computerTurn().catch((err: unknown) => console.error('computer turn failed', err))
     }
   }
 
@@ -169,21 +173,48 @@ export function createController(deps: ControllerDeps): Controller {
       frames(frame)
     })
 
-  const computerTurn = async (): Promise<void> => {
-    const g = game
+  /** Ask the AI (in its worker) for a move; on failure, choose on the main thread. */
+  const think = async (): Promise<Move> => {
     const s = current()
     phase = 'computerThinking'
     hud.setTurn('thinking')
+    const o = observe(s, 'computer')
     const seed = rng.int(0, 0x7fffffff)
-    const [move] = await Promise.all([
-      ai.requestMove(observe(s, 'computer'), s.level, seed),
-      wait(MIN_THINK_MS),
-    ])
-    if (g !== game) return
-    await playMove(move, g)
+    const move = ai.requestMove(o, s.level, seed).catch((err: unknown) => {
+      console.error('AI worker failed; choosing on the main thread', err)
+      return chooseMove(o, s.level, rng)
+    })
+    const [chosen] = await Promise.all([move, wait(MIN_THINK_MS)])
+    return chosen
   }
 
-  const playMove = async (move: Move, g: number): Promise<void> => {
+  /**
+   * The computer's turn. A move that does not count (a there-and-back with no
+   * transfer) leaves the computer to move: ask again with a fresh seed, up to
+   * MAX_MOVE_RETRIES times, then force a short sweep, which always counts.
+   */
+  const computerTurn = async (): Promise<void> => {
+    const g = game
+    for (let attempt = 0; attempt <= MAX_MOVE_RETRIES; attempt++) {
+      const move = await think()
+      if (g !== game) return
+      const counted = await playMove(move, g)
+      if (g !== game) return
+      if (counted || isOver()) {
+        nextTurn()
+        return
+      }
+    }
+    const s = current()
+    const dial = DIALS.find((d) => canTurn(s, 'computer', d))
+    if (dial === undefined) throw new Error('no dial the computer can turn')
+    await playMove({ dial, path: [FORCED_SWEEP_DEG] }, g)
+    if (g !== game) return
+    nextTurn()
+  }
+
+  /** Play a move on the board; resolves whether it counted as a turn. */
+  const playMove = async (move: Move, g: number): Promise<boolean> => {
     const s = current()
     phase = 'computerTurning'
     hud.setTurn('computer')
@@ -191,13 +222,13 @@ export function createController(deps: ControllerDeps): Controller {
     tickTravel = 0
     for (const segment of move.path) {
       const going = await playSegment(move.dial, segment, g)
-      if (g !== game) return
+      if (g !== game) return false
       if (!going) break
     }
     const { counted } = endTurn(s)
     syncDials()
     if (counted) afterCountedTurn()
-    nextTurn()
+    return counted
   }
 
   const input: InputHandlers = {

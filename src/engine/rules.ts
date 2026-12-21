@@ -3,7 +3,7 @@ import type { EndReason, GameState } from './state'
 import type { Colour, Num, Side } from './types'
 
 const NUMS: readonly Num[] = [1, 2, 3, 4, 5]
-const DRAW_AFTER_TURNS = 30
+export const DRAW_AFTER_TURNS = 30
 
 /** Lowest number of `colour` that `side` still needs in its tray, or null once complete. */
 export function expectedNext(s: GameState, side: Side, colour: Colour): Num | null {

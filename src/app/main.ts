@@ -14,6 +14,7 @@ import type { Sfx } from '../ui/audio'
 import type { Hud } from '../ui/hud'
 import { bindInput } from '../ui/input'
 import { createController } from './controller'
+import { createFrameQueue } from './frames'
 import type { Controller } from './controller'
 
 const DIALS: readonly DialId[] = [1, 2, 3, 4, 5]
@@ -57,6 +58,10 @@ async function start(): Promise<void> {
   }
 
   // The animator reads the controller's live state; the controller is made just below.
+  // One persistent listener drains the controller's frame callbacks, at high priority
+  // so new events are pushed before the animator ticks in the same frame.
+  const frameQueue = createFrameQueue()
+  app.ticker.add(() => frameQueue.drain(performance.now()), undefined, UPDATE_PRIORITY.HIGH)
   let controller: Controller | null = null
   const animator = createAnimator(() => controller!.state, board.discs, {
     reducedMotion,
@@ -69,8 +74,7 @@ async function start(): Promise<void> {
     hud: createTextHud(host),
     sfx: silentSfx,
     rng: createRng(randomSeed()),
-    // Runs before the animator's tick, so new events are claimed before drawing.
-    frames: (cb) => app.ticker.addOnce(() => cb(performance.now()), undefined, UPDATE_PRIORITY.HIGH),
+    frames: frameQueue.schedule,
   })
   controller.start({ level: 'beginner', seed: randomSeed() })
   bindInput(app.canvas, () => fit, controller.input)

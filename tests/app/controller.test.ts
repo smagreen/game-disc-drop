@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRng } from '../../src/engine'
-import type { DialId, GameEvent, Status } from '../../src/engine'
+import type { DialId, GameEvent, Status, TransferEvent } from '../../src/engine'
 import type { Move } from '../../src/ai/moves'
 import { createController } from '../../src/app/controller'
 import type { Controller, FrameScheduler } from '../../src/app/controller'
@@ -39,16 +39,31 @@ function fakeView(): BoardView {
   }
 }
 
-function fakeAnimator(): Animator & { pushed: GameEvent[] } {
-  const pushed: GameEvent[] = []
-  return {
-    pushed,
-    push: (events) => pushed.push(...events),
+interface FakeAnimator extends Animator {
+  pushed: GameEvent[]
+  /** `busy` reads true this many more times. */
+  busyReads: number
+  transferCbs: ((e: TransferEvent) => void)[]
+  trayCbs: ((disc: string) => void)[]
+}
+
+function fakeAnimator(): FakeAnimator {
+  const a: FakeAnimator = {
+    pushed: [],
+    busyReads: 0,
+    transferCbs: [],
+    trayCbs: [],
+    push: (events) => a.pushed.push(...events),
     tick: () => {},
-    busy: false,
-    onComputerTrayArrival: () => {},
-    onTransfer: () => {},
+    get busy() {
+      if (a.busyReads <= 0) return false
+      a.busyReads--
+      return true
+    },
+    onComputerTrayArrival: (cb) => a.trayCbs.push(cb),
+    onTransfer: (cb) => a.transferCbs.push(cb),
   }
+  return a
 }
 
 function fakeHud(): Hud {
@@ -73,28 +88,39 @@ const frames: FrameScheduler = (cb) => {
 interface Rig {
   c: Controller
   view: BoardView
+  animator: FakeAnimator
+  hud: Hud
+  sfx: Sfx
   requestMove: ReturnType<typeof vi.fn>
 }
 
 /** A started game in its intro; the player moves first with no dial locked. */
-function rig(): Rig {
+function rig(ai: () => Promise<Move> = () => Promise.resolve({ dial: 2, path: [90] })): Rig {
   const view = fakeView()
-  const requestMove = vi.fn(
-    (): Promise<Move> => Promise.resolve({ dial: 2, path: [90] }),
-  )
+  const animator = fakeAnimator()
+  const hud = fakeHud()
+  const sfx = fakeSfx()
+  const requestMove = vi.fn(ai)
   const c = createController({
     view,
-    animator: fakeAnimator(),
+    animator,
     ai: { requestMove },
-    hud: fakeHud(),
-    sfx: fakeSfx(),
+    hud,
+    sfx,
     rng: createRng(7),
     frames,
   })
   c.start({ level: 'beginner', seed: 1 })
   c.state.toMove = 'player'
   c.state.locked = null
-  return { c, view, requestMove }
+  return { c, view, animator, hud, sfx, requestMove }
+}
+
+/** A counted player turn: dial 1 by 30 deg. */
+function playerTurn(c: Controller): void {
+  expect(c.input.grab(1)).toBe(true)
+  c.input.rotate(30)
+  c.input.release()
 }
 
 /** The player's input handlers, as bindInput would call them. */
@@ -212,5 +238,128 @@ describe('controller', () => {
     await vi.advanceTimersByTimeAsync(5 * FRAME_MS)
     expect(over).toHaveLength(1)
     expect(over[0]).toMatchObject({ kind: 'over', winner: 'computer' })
+  })
+
+  it('waits for the animator to settle before reporting the end', async () => {
+    const { c, animator } = rig()
+    const over: Status[] = []
+    c.onOver((st) => over.push(st))
+    const s = c.state
+    s.chutes.player.left = s.chutes.player.left.filter((id) => id !== 'pA2')
+    s.faces.player[5][3] = 'pA2'
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    animator.busyReads = 10
+    input(c).grab(5)
+    input(c).rotate(10)
+    expect(c.phase).toBe('over')
+
+    await vi.advanceTimersByTimeAsync(9 * FRAME_MS)
+    expect(over).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(3 * FRAME_MS)
+    expect(over).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(10 * FRAME_MS)
+    expect(over).toHaveLength(1)
+  })
+
+  it('chooses on the main thread when the AI worker fails', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { c, requestMove } = rig(() => Promise.reject(new Error('worker died')))
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    playerTurn(c)
+    expect(c.phase).toBe('computerThinking')
+
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(requestMove).toHaveBeenCalledTimes(1)
+    expect(errors).toHaveBeenCalled()
+    expect(c.phase).toBe('playerTurn')
+    expect(c.state.toMove).toBe('player')
+    expect(c.state.locked).not.toBe(1)
+    expect(c.state.locked).not.toBeNull()
+    errors.mockRestore()
+  })
+
+  it('asks again with fresh seeds after an uncounted move, then forces a sweep', async () => {
+    const { c, requestMove } = rig(() => Promise.resolve({ dial: 2, path: [30, -30] }))
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    playerTurn(c)
+
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(requestMove).toHaveBeenCalledTimes(4)
+    const seeds = requestMove.mock.calls.map((call) => (call as unknown[])[2])
+    expect(new Set(seeds).size).toBe(4)
+    // dial 1 is locked by the player, so the forced sweep turns dial 2
+    expect(c.phase).toBe('playerTurn')
+    expect(c.state.locked).toBe(2)
+    expect(c.state.rotation[2]).toBe(10)
+    expect(c.state.toMove).toBe('player')
+  })
+
+  it('stops the computer move at once when the computer loses mid-turn', async () => {
+    const { c } = rig(() => Promise.resolve({ dial: 5, path: [90] }))
+    const over: Status[] = []
+    c.onOver((st) => over.push(st))
+    // cA2 waits in dial 5's 234 deg slot (no delta), ahead of cA1
+    const s = c.state
+    s.toMove = 'computer'
+    s.delta[5] = 0
+    s.chutes.computer.left = s.chutes.computer.left.filter((id) => id !== 'cA2')
+    s.faces.computer[5][3] = 'cA2'
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    expect(c.phase).toBe('computerThinking')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(c.phase).toBe('over')
+    expect(c.state.status).toMatchObject({ kind: 'over', winner: 'player' })
+    expect(c.state.rotation[5]).toBeGreaterThan(0)
+    expect(c.state.rotation[5]).toBeLessThan(90)
+    expect(c.state.active).toBeNull()
+    expect(over).toHaveLength(1)
+    expect(input(c).grab(1)).toBe(false)
+  })
+
+  it('updates the computer tray after a counted turn, and the draw countdown from 20', async () => {
+    const { c, hud } = rig()
+    c.state.noProgressTurns = 18
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    playerTurn(c)
+    expect(hud.setComputerTray).toHaveBeenLastCalledWith([])
+    expect(hud.setDrawCountdown).toHaveBeenLastCalledWith(null) // 19
+
+    await vi.advanceTimersByTimeAsync(2000) // the computer's turn: 20
+    expect(c.phase).toBe('playerTurn')
+    expect(c.state.noProgressTurns).toBe(20)
+    expect(hud.setDrawCountdown).toHaveBeenLastCalledWith(10)
+    expect(hud.setComputerTray).toHaveBeenCalledTimes(3) // start, and two turns
+  })
+
+  it('ticks every 10 deg of turning, and wires the animator sound hooks', async () => {
+    const { c, animator, sfx } = rig()
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    input(c).grab(1)
+    input(c).rotate(25)
+    expect(sfx.tick).toHaveBeenCalledTimes(2)
+    input(c).rotate(-5)
+    expect(sfx.tick).toHaveBeenCalledTimes(3)
+    input(c).release()
+
+    // the computer's 90 deg turn ticks 9 more times
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(sfx.tick).toHaveBeenCalledTimes(12)
+
+    const transfer = (to: TransferEvent['to']): TransferEvent => ({
+      type: 'transfer',
+      step: 1,
+      side: 'player',
+      disc: 'pA1',
+      from: { kind: 'slot', side: 'player', dial: 5, slot: 3 },
+      to,
+    })
+    for (const cb of animator.transferCbs) cb(transfer({ kind: 'slot', side: 'player', dial: 2, slot: 0 }))
+    expect(sfx.clack).toHaveBeenCalledTimes(1)
+    expect(sfx.thunk).not.toHaveBeenCalled()
+    for (const cb of animator.transferCbs) cb(transfer({ kind: 'tray', side: 'player' }))
+    expect(sfx.thunk).toHaveBeenCalledTimes(1)
+    for (const cb of animator.trayCbs) cb('cA1')
+    expect(sfx.remoteThunk).toHaveBeenCalledTimes(1)
   })
 })
