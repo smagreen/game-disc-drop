@@ -133,4 +133,21 @@ describe('chooseMove', () => {
     }
     expect(trayDiscs).toBeGreaterThan(0)
   })
+
+  // Playtest bug: a purely random Beginner never got a disc into its tray before the 30-turn draw.
+  it('beginner computer scores against a beginner opponent', { timeout: 60_000 }, () => {
+    let gamesScored = 0
+    for (let g = 0; g < 4; g++) {
+      const { state } = playGame(
+        { level: 'beginner', seed: 100 + g },
+        {
+          player: { level: 'beginner', rng: createRng(500 + g) },
+          computer: { level: 'beginner', rng: createRng(600 + g) },
+        },
+      )
+      expect(state.status.kind).toBe('over')
+      if (state.trays.computer.length > 0) gamesScored++
+    }
+    expect(gamesScored).toBeGreaterThanOrEqual(3)
+  })
 })

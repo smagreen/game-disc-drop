@@ -43,17 +43,26 @@ function oneMoveOptions(s: GameState, side: Side, moves: readonly Move[]): Score
     .map((r) => ({ ...r, value: score(r.state, side) }))
 }
 
+function best(options: Scored[], rng: Rng): Scored {
+  const top = Math.max(...options.map((c) => c.value))
+  return rng.pick(options.filter((c) => c.value === top))
+}
+
+/**
+ * Beginner: on each turn, with this chance it plays Normal's greedy one-move pick
+ * (among safe moves), otherwise a random safe move. A purely random Beginner never
+ * scored (0 of 30 headless games), so the computer's tray stayed empty. At 0.7 it
+ * scores in every game against a greedy opponent but still loses to it.
+ */
+export const BEGINNER_GREEDY_CHANCE = 0.7
+
 function chooseBeginner(o: Observation, rng: Rng): Move {
   const moves = generateMoves(o)
   const safe = oneMoveOptions(toSoloState(o), o.me, moves).filter(
     (c) => !lostFor(c.state, o.me),
   )
-  return safe.length > 0 ? rng.pick(safe).move : rng.pick(moves)
-}
-
-function best(options: Scored[], rng: Rng): Scored {
-  const top = Math.max(...options.map((c) => c.value))
-  return rng.pick(options.filter((c) => c.value === top))
+  if (safe.length === 0) return rng.pick(moves)
+  return rng.next() < BEGINNER_GREEDY_CHANCE ? best(safe, rng).move : rng.pick(safe).move
 }
 
 function chooseNormal(o: Observation, rng: Rng): Move {

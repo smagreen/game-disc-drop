@@ -129,7 +129,7 @@ Dial rotations, both faces' slot contents, both players' chutes (queues), both t
 ## 5. Computer opponent
 
 - **Information:** it knows its own face, all dial rotations (public, because the player can see every dial turn), the locked dial, both trays and the move history. It **never reads the player's face**. Enforce this in code, e.g. give the AI a separate observation object built from public and own-side state only.
-- **Beginner:** picks a random unlocked dial and a plausible sweep. It avoids sweeps that would immediately lose its own game, but otherwise doesn't plan.
+- **Beginner:** avoids sweeps that would immediately lose its own game. On most turns (70%, `BEGINNER_GREEDY_CHANCE`) it plays Normal's one-move-ahead pick; otherwise a random unlocked dial and a plausible sweep. *(Changed 2026-12-21 after playtesting: a purely random Beginner never got a disc into its tray.)*
 - **Normal:** looks one move ahead on its own side and scores candidate sweeps for progress (discs moved toward the tray in the right order, next-needed disc close to dropping, no loss).
 - **Expert:** searches several moves ahead on its own side. It accounts for the player's possible dial turns, which also move its discs (e.g. average or worst case over the player's unlocked dials and sample sweeps). Search depth and time budget are the builder's call, as long as it stays responsive.
 - **Candidate moves:** a set of sweeps per unlocked dial (e.g. targets every few degrees in both directions, plus some there-and-back sweeps), simulated with the real engine.
