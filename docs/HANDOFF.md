@@ -50,12 +50,8 @@ Key documents:
 
 ### Visual changes from playtesting (2026-12-21)
 
-Owner-requested changes to how the board looks. Items 1–4 change only the renderer. Items 5–6 move a channel, so they change `src/engine/geometry.ts`. That geometry is frozen, so changing it means regenerating `src/ai/solvable.ts` (`scripts/check-solvability.ts`) and re-running the AI tests, including `npm run test:slow`.
+Items 1–4 (slot mouths, dial numbers, knurled knobs, channel contrast) are done; see Decisions. The two left move a channel, so they change `src/engine/geometry.ts`. That geometry is frozen, so changing it means regenerating `src/ai/solvable.ts` (`scripts/check-solvability.ts`) and re-running the AI tests, including `npm run test:slow`.
 
-1. **Slot mouths look pinched.** Each slot is a pill shape, `roundRect` with radius `slotWidth/2` (`src/render/dialView.ts`, the slot loop). The mouth at the rim is rounded, so the opening looks narrow. Fix: square off the mouth, or flare it slightly; keep only the inner end rounded. The disc's resting point (`slotDepthFromRim`) is unchanged.
-2. **No dial numbers.** Nothing on the board shows which dial is 1–5, yet keys 1–5 select dials. Spec §3.1 allows printed numbers as decoration. Fix: draw a number on each dial, in a fixed spot that doesn't turn with the dial (in the static `top` part), so the keyboard mapping is readable.
-3. **Knobs should be knurled.** The hub is a smooth glossy bead (`top` part in `dialView.ts`). Fix: give it a knurled (serrated or ridged) edge, like the discs' dotted rim (`src/render/textures.ts`).
-4. **Channels lack contrast.** Channels are filled `#080b10` over a cyan glow at alpha 0.35 (`strokeChannels` in `src/render/boardView.ts`), and almost vanish against the board. Fix: brighter cyan edge lines along each channel, and/or a stronger glow. The bloom layer (`createBloomLayer`, `src/render/effects.ts`) pulses over them too, so check both.
 5. **3 → 4 channel is level.** Exit 210° on dial 3 and entry 60° on dial 4 sit at the same height (y ≈ 458), so the channel is horizontal and doesn't look like a disc would fall along it. Fix: move the exit higher on dial 3 and/or the entry lower on dial 4 (e.g. exit ~225°, entry ~75°), so the channel slopes down towards dial 4. The entry must still point back at dial 3 (spec §3.2).
 6. **3 → 5 channel leans the wrong way.** It runs from dial 3 at 150° (x ≈ 364) down to dial 5 at 345° (x ≈ 357), leaning slightly left while the exit points down-right. Fix: make it vertical, with both ends at the same x. Example: a dial-5 entry at about 349°, or change both angles to meet under dial 3.
 
@@ -99,6 +95,11 @@ Jot issues and ideas from playing here, one line each; rough is fine. Each sessi
 - **Keyboard input** is live only on the game screen.
 - **Computer tray panel:** it updates live from `onComputerTrayArrival`, and is refreshed at game over.
 - **The no-op turn check** uses `Math.abs(Δ) < 1e-9`.
+- **Playtest visuals 1–4 (2026-12-21), all in `src/render/`:**
+  - Slots have straight sides and a mouth that flares open where it meets the rim circle; only the inner end is rounded (`slotShape` in `dialView.ts`). Slot depth and the disc's resting point are unchanged.
+  - Each dial shows its number (the 1–5 key) on the hub, upright and static. The padlock replaces the number while the dial is locked. Hub radius is now `max(13, r × 0.19)` (was `max(11, r × 0.18)`) so the number is readable.
+  - A knurled collar (fine light ridges on a dark ring) sits just outside the hub, in the turning layer, so the knob visibly turns with the dial.
+  - Channels get a blurred cyan glow like the chutes, plus a crisp cyan edge (alpha 0.85) round a dark groove (`boardView.ts`).
 - **Beginner AI (overrides spec §5's original wording, now updated):** with chance `BEGINNER_GREEDY_CHANCE` = 0.7 it plays Normal's greedy one-move pick among safe moves, otherwise a random safe move. The purely random version scored in 0 of 30 headless games. Tuning, 20 Beginner-level games per row:
   - vs a random opponent: 0.5 → mostly draws; 0.7 → computer wins 17, draws 3.
   - vs a greedy opponent: 0.7 → computer scores in 20/20 games (avg 3.3 discs), loses all 20.

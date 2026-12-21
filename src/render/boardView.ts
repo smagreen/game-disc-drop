@@ -86,19 +86,24 @@ export function createBoardView(
     board.addChild(path(new Graphics()).stroke({ width: W + 4, color: '#0a0e13', cap: 'round' }))
   }
 
-  // channels: each link's exit on the source rim to its entry on the target rim
-  const channels = new Graphics()
+  // channels: each link's exit on the source rim to its entry on the target rim.
+  // A blurred cyan glow (like the chutes), then a crisp bright edge round a dark groove,
+  // so they stand out against the slate board.
   const segments = channelSegments(geo)
   const tray = trayChannel(geo)
-  const strokeChannels = (width: number, color: string, alpha: number): void => {
-    for (const [a, b] of segments) channels.moveTo(a.x, a.y).lineTo(b.x, b.y)
-    channels.stroke({ width, color, alpha, cap: 'round' })
-    channels.moveTo(tray[0]!.x, tray[0]!.y)
-    for (const p of tray.slice(1)) channels.lineTo(p.x, p.y)
-    channels.stroke({ width, color, alpha, cap: 'round', join: 'round' })
+  const strokeChannels = (g: Graphics, width: number, color: string, alpha: number): Graphics => {
+    for (const [a, b] of segments) g.moveTo(a.x, a.y).lineTo(b.x, b.y)
+    g.stroke({ width, color, alpha, cap: 'round' })
+    g.moveTo(tray[0]!.x, tray[0]!.y)
+    for (const p of tray.slice(1)) g.lineTo(p.x, p.y)
+    return g.stroke({ width, color, alpha, cap: 'round', join: 'round' })
   }
-  strokeChannels(W + 6, CYAN, 0.35)
-  strokeChannels(W + 2, '#080b10', 1)
+  const channelGlow = strokeChannels(new Graphics(), W + 12, CYAN, 0.4)
+  channelGlow.filters = [new BlurFilter({ strength: 6, quality: 4 })]
+  channelGlow.blendMode = 'screen'
+  board.addChild(channelGlow)
+  const channels = strokeChannels(new Graphics(), W + 6, CYAN, 0.85)
+  strokeChannels(channels, W + 2, '#05080c', 1)
   board.addChild(channels)
 
   // base and tray

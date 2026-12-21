@@ -8,7 +8,7 @@
 // a + rotation once `container.angle = rotation`, exactly like the engine's slotAngle.
 // Each part's blurred pieces are baked with cacheAsTexture, so a turning dial costs
 // one textured quad per part per frame; only alphas and transforms change.
-import { BlurFilter, Container, FillGradient, Graphics } from 'pixi.js'
+import { BlurFilter, Container, FillGradient, Graphics, Text } from 'pixi.js'
 import type { DialGeo } from '../engine'
 import { cacheStatic } from './effects'
 import { polar } from './layout'
@@ -113,16 +113,22 @@ export function createDialView(
   ticks.circle(0, 0, r * 0.7).stroke({ width: 1, color: ICE, alpha: 0.15 })
   container.addChild(ticks)
 
+  // Slots: straight sides, a mouth that flares open at the rim, a rounded inner end.
   const depth = slotWidth * 1.7
+  const hw = slotWidth / 2
+  const rimR = r + 1.5 // the rim stroke's outer edge, so the mouth cuts the rim cleanly
+  const innerY = -r - 2 + depth - hw // centre of the rounded inner end (depth unchanged)
   for (const a of d.slots) {
-    const slot = new Graphics()
-      .roundRect(-slotWidth / 2 - 2, -r - 4, slotWidth + 4, depth + 4, slotWidth / 2 + 2)
+    const slot = slotShape(new Graphics(), hw + 2, rimR + 0.5, innerY + 0.5)
       .fill({ color: CYAN, alpha: 0.55 })
-      .roundRect(-slotWidth / 2, -r - 4, slotWidth, depth + 2, slotWidth / 2)
-      .fill(SLOT_HOLE)
+    slotShape(slot, hw, rimR, innerY).fill(SLOT_HOLE)
     slot.angle = a
     container.addChild(slot)
   }
+
+  // knurled collar round the hub: it turns with the dial, so the knob visibly turns
+  const hubR = Math.max(13, r * 0.19)
+  container.addChild(knurl(hubR))
 
   const dialArrow = polar(0, 0, r * 0.5, d.arrow)
   container.addChild(glowing(triangle(dialArrow.x, dialArrow.y, d.arrow, false, MAGENTA)))
@@ -132,7 +138,6 @@ export function createDialView(
   // ---- static top ---------------------------------------------------------
   const top = new Container({ x: cx, y: cy })
   const lighting = new Container()
-  const hubR = Math.max(11, r * 0.18)
   lighting.addChild(
     new Graphics().circle(0, 0, r - 2).fill(
       new FillGradient({
@@ -168,6 +173,21 @@ export function createDialView(
   )
   top.addChild(cacheStatic(lighting, res))
 
+  // the dial's number (keys 1-5) on the hub, upright; the padlock takes its place when locked
+  const label = new Text({
+    text: String(d.id),
+    style: {
+      fontFamily: 'Avenir Next, Helvetica, Arial, sans-serif',
+      fontSize: hubR * 1.25,
+      fontWeight: '800',
+      fill: '#0d1117',
+    },
+    resolution: res,
+  })
+  label.anchor.set(0.5)
+  label.position.set(0, 0.5)
+  top.addChild(label)
+
   const lock = padlock(hubR)
   lock.visible = false
   top.addChild(lock)
@@ -183,6 +203,7 @@ export function createDialView(
     setLocked(locked) {
       rim.alpha = locked ? LOCKED_RIM_ALPHA : 1
       lock.visible = locked
+      label.visible = !locked
     },
     shake() {
       if (!opts.reducedMotion) shakeAt = 0
@@ -203,6 +224,48 @@ export function createDialView(
     },
   }
   return { view, base, top }
+}
+
+/** A knurled collar just outside a hub of radius `hubR`: a dark ring with fine light ridges. */
+function knurl(hubR: number): Graphics {
+  const inner = hubR - 1
+  const outer = hubR + 4
+  const ridges = Math.round((2 * Math.PI * outer) / 3.2)
+  const g = new Graphics().circle(0, 0, outer).fill('#123848').stroke({ width: 1, color: ICE, alpha: 0.6 })
+  for (let k = 0; k < ridges; k++) {
+    const deg = (k * 360) / ridges
+    const a = polar(0, 0, inner, deg)
+    const b = polar(0, 0, outer - 0.5, deg)
+    g.moveTo(a.x, a.y).lineTo(b.x, b.y)
+  }
+  return g.stroke({ width: 1.3, color: ICE, alpha: 0.75 })
+}
+
+/** How far each side of a slot's mouth flares out at the rim, and over what length. */
+const MOUTH_FLARE = 5
+const MOUTH_FLARE_LEN = 12
+
+/**
+ * One slot pointing up (towards -y) in the dial's frame: a mouth that flares open and
+ * meets the circle of radius `rimR` (the mouth's edge follows that circle), straight
+ * sides of half-width `hw`, and a semicircular inner end centred at `innerY`.
+ */
+function slotShape(g: Graphics, hw: number, rimR: number, innerY: number): Graphics {
+  const mx = hw + MOUTH_FLARE
+  const my = -Math.sqrt(rimR * rimR - mx * mx) // the mouth's corners, on the rim circle
+  const flareEnd = my + MOUTH_FLARE_LEN
+  const bend = my + MOUTH_FLARE_LEN * 0.35
+  const right = Math.atan2(my, mx)
+  const left = Math.atan2(my, -mx)
+  return g
+    .moveTo(-mx, my)
+    .quadraticCurveTo(-hw, bend, -hw, flareEnd)
+    .lineTo(-hw, innerY)
+    .arc(0, innerY, hw, Math.PI, 0, true)
+    .lineTo(hw, flareEnd)
+    .quadraticCurveTo(hw, bend, mx, my)
+    .arc(0, 0, rimR, right, left, true)
+    .closePath()
 }
 
 /** Small arrow at (x, y), turned to clock angle `deg`; points outward, or inward if `inward`. */
