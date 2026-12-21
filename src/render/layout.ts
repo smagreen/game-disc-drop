@@ -18,8 +18,11 @@ export interface Fit {
   offsetY: number
 }
 
+/** The largest board scale `fitBoard` uses by default (cached layers render at this). */
+export const MAX_FIT_SCALE = 1.25
+
 /** Fit the board into a view, keeping its aspect, centred, scale capped at maxScale. */
-export function fitBoard(viewW: number, viewH: number, maxScale = 1.25): Fit {
+export function fitBoard(viewW: number, viewH: number, maxScale = MAX_FIT_SCALE): Fit {
   const scale = Math.min(viewW / BOARD_W, viewH / BOARD_H, maxScale)
   return {
     scale,
@@ -82,6 +85,15 @@ export function chutePoint(side: Side, chute: ChuteId, index: number, geo: Geome
     x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
     y: u * u * start.y + 2 * u * t * control.y + t * t * end.y,
   }
+}
+
+/** Each link's channel: from its exit on the source rim to its entry on the target rim (r - 6). */
+export function channelSegments(geo: Geometry = BOARD): [Point, Point][] {
+  return geo.links.map((l) => {
+    const a = geo.dials[l.from]
+    const b = geo.dials[l.to]
+    return [polar(a.cx, a.cy, a.r - 6, l.exit), polar(b.cx, b.cy, b.r - 6, l.entry)]
+  })
 }
 
 /** Dial 5 -> tray channel: rim exit, a short dog-leg, then straight down into the tray. */

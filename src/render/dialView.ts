@@ -6,14 +6,24 @@
 // Everything is drawn in the dial's local frame (centre at 0, 0; rotation 0), using
 // the dial's own slot and arrow clock angles, so a slot drawn at angle a appears at
 // a + rotation once `container.angle = rotation`, exactly like the engine's slotAngle.
+// Each part's blurred pieces are baked with cacheAsTexture, so a turning dial costs
+// one textured quad per part per frame; only alphas and transforms change.
 import { BlurFilter, Container, FillGradient, Graphics } from 'pixi.js'
 import type { DialGeo } from '../engine'
+import { cacheStatic } from './effects'
 import { polar } from './layout'
 
 export interface DialView {
   container: Container
   setRotation(deg: number): void
+  /** Dims the rim and shows a lock glyph on the hub. */
   setLocked(locked: boolean): void
+  /** The "can't turn" cue for a rejected grab: a brief shake (none with reduced motion). */
+  shake(): void
+  /** Rim bloom strength in (0, 1] (the glow pulse). */
+  setGlow(level: number): void
+  /** Advance the shake. */
+  tick(dtMs: number): void
   /** Board coordinates; true inside the dial's radius. */
   hitTest(bx: number, by: number): boolean
 }
@@ -24,22 +34,44 @@ export interface DialParts {
   top: Container
 }
 
+export interface DialViewOptions {
+  reducedMotion: boolean
+  /** Resolution for the baked layers (renderer resolution x largest board scale). */
+  cacheResolution: number
+}
+
 const CYAN = '#4fd1ff'
 const ICE = '#bdf2ff'
 const MAGENTA = '#ff4fd8'
 const SLOT_HOLE = '#06090d'
+const LOCKED_RIM_ALPHA = 0.3
+const SHAKE_MS = 320
+const SHAKE_PX = 5
+const SHAKE_CYCLES = 4
 
-export function createDialView(d: DialGeo, slotWidth: number): DialParts {
+/** Horizontal shake offset at fraction v of the shake: decaying, 0 at both ends. */
+function shakeOffset(v: number): number {
+  if (v <= 0 || v >= 1) return 0
+  return SHAKE_PX * Math.sin(2 * Math.PI * SHAKE_CYCLES * v) * (1 - v)
+}
+
+export function createDialView(
+  d: DialGeo,
+  slotWidth: number,
+  opts: DialViewOptions = { reducedMotion: false, cacheResolution: 1 },
+): DialParts {
   const { cx, cy, r } = d
+  const res = opts.cacheResolution
 
   // ---- static base -------------------------------------------------------
   const base = new Container({ x: cx, y: cy })
+  const body = new Container()
 
   const halo = new Graphics().circle(0, 0, r + 6).fill({ color: CYAN, alpha: 0.18 })
   halo.filters = [new BlurFilter({ strength: 12, quality: 4 })]
-  base.addChild(halo)
+  body.addChild(halo)
 
-  base.addChild(
+  body.addChild(
     new Graphics().circle(0, 0, r).fill(
       new FillGradient({
         type: 'radial',
@@ -56,14 +88,17 @@ export function createDialView(d: DialGeo, slotWidth: number): DialParts {
     ),
   )
 
+  base.addChild(cacheStatic(body, res))
+
   const rim = new Container()
-  const rimGlow = new Graphics().circle(0, 0, r).stroke({ width: 4, color: CYAN, alpha: 0.9 })
-  rimGlow.filters = [new BlurFilter({ strength: 6, quality: 4 })]
+  const rimGlowShape = new Graphics().circle(0, 0, r).stroke({ width: 4, color: CYAN, alpha: 0.9 })
+  rimGlowShape.filters = [new BlurFilter({ strength: 6, quality: 4 })]
+  const rimGlow = cacheStatic(new Container({ children: [rimGlowShape] }), res)
   rim.addChild(rimGlow, new Graphics().circle(0, 0, r).stroke({ width: 3, color: CYAN }))
   base.addChild(rim)
 
   const frameArrow = polar(0, 0, r + 14, d.arrow)
-  base.addChild(glowing(triangle(frameArrow.x, frameArrow.y, d.arrow, true, CYAN)))
+  base.addChild(cacheStatic(glowing(triangle(frameArrow.x, frameArrow.y, d.arrow, true, CYAN)), res))
 
   // ---- turning part -------------------------------------------------------
   const container = new Container({ x: cx, y: cy })
@@ -91,10 +126,14 @@ export function createDialView(d: DialGeo, slotWidth: number): DialParts {
 
   const dialArrow = polar(0, 0, r * 0.5, d.arrow)
   container.addChild(glowing(triangle(dialArrow.x, dialArrow.y, d.arrow, false, MAGENTA)))
+  // baked in the dial's own frame; turning only changes the container's transform
+  cacheStatic(container, res)
 
   // ---- static top ---------------------------------------------------------
   const top = new Container({ x: cx, y: cy })
-  top.addChild(
+  const lighting = new Container()
+  const hubR = Math.max(11, r * 0.18)
+  lighting.addChild(
     new Graphics().circle(0, 0, r - 2).fill(
       new FillGradient({
         type: 'linear',
@@ -108,9 +147,9 @@ export function createDialView(d: DialGeo, slotWidth: number): DialParts {
       }),
     ),
   )
-  top.addChild(
+  lighting.addChild(
     new Graphics()
-      .circle(0, 0, Math.max(11, r * 0.18))
+      .circle(0, 0, hubR)
       .fill(
         new FillGradient({
           type: 'radial',
@@ -127,6 +166,14 @@ export function createDialView(d: DialGeo, slotWidth: number): DialParts {
       )
       .stroke({ width: 1.5, color: ICE }),
   )
+  top.addChild(cacheStatic(lighting, res))
+
+  const lock = padlock(hubR)
+  lock.visible = false
+  top.addChild(lock)
+
+  const parts = [base, container, top]
+  let shakeAt: number | null = null
 
   const view: DialView = {
     container,
@@ -134,7 +181,22 @@ export function createDialView(d: DialGeo, slotWidth: number): DialParts {
       container.angle = deg
     },
     setLocked(locked) {
-      rim.alpha = locked ? 0.3 : 1
+      rim.alpha = locked ? LOCKED_RIM_ALPHA : 1
+      lock.visible = locked
+    },
+    shake() {
+      if (!opts.reducedMotion) shakeAt = 0
+    },
+    setGlow(level) {
+      rimGlow.alpha = level
+    },
+    tick(dt) {
+      if (shakeAt === null) return
+      shakeAt += dt
+      const v = shakeAt / SHAKE_MS
+      if (v >= 1) shakeAt = null
+      const dx = shakeOffset(v)
+      for (const p of parts) p.x = cx + dx
     },
     hitTest(bx, by) {
       return Math.hypot(bx - cx, by - cy) <= r
@@ -150,6 +212,21 @@ function triangle(x: number, y: number, deg: number, inward: boolean, color: str
   g.position.set(x, y)
   g.angle = deg
   return g
+}
+
+/** A small padlock centred on the hub, scaled to fit inside radius `hubR`. */
+function padlock(hubR: number): Graphics {
+  const k = hubR / 14
+  const w = 12 * k
+  const h = 9 * k
+  const ink = '#0d1117'
+  return new Graphics()
+    .arc(0, -h / 2 + 0.5 * k, 3.6 * k, Math.PI, 0)
+    .stroke({ width: 1.8 * k, color: ink })
+    .roundRect(-w / 2, -h / 2 + 0.5 * k, w, h, 2 * k)
+    .fill(ink)
+    .circle(0, 1.5 * k, 1.3 * k)
+    .fill(ICE)
 }
 
 /** The shape over a blurred copy of itself (the mockup's `glow` filter). */
