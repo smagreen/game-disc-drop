@@ -140,4 +140,26 @@ describe('resolveTransfers', () => {
     expect(s.faces.player[4][1]).toBe('pA2')
     expect(s.faces.player[5][4]).toBe('pA4')
   })
+
+  it('pass order: independent 4>5 is emitted before 1>2 in one pass', () => {
+    const s = createEmptyState()
+    s.rotation[4] = 30 // slot 1 at 120 = 4>5 exit
+    s.rotation[5] = -11 // slot 4 at 295 = 4>5 entry
+    s.faces.player[4][1] = 'pA4'
+    s.faces.player[1][0] = 'pA1' // 1>2 at rotation 0
+    const ev = resolveTransfers(s)
+    expect(ev.map((e) => e.disc)).toEqual(['pA4', 'pA1'])
+  })
+
+  it('side order: toMove first, then the other side', () => {
+    const make = (toMove: 'player' | 'computer') => {
+      const s = createEmptyState()
+      s.toMove = toMove
+      s.faces.player[1][0] = 'pA1'
+      s.faces.computer[1][0] = 'cA1'
+      return resolveTransfers(s).map((e) => e.disc)
+    }
+    expect(make('computer')).toEqual(['cA1', 'pA1'])
+    expect(make('player')).toEqual(['pA1', 'cA1'])
+  })
 })
