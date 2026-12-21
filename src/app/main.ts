@@ -1,13 +1,20 @@
-// Temporary (Tasks 10-11): a fresh beginner game on the animated board.
+// A Beginner game against the computer on the animated board.
 // Dev-only debugging:
-//   key D            spin dial 1 by a full turn at 180 deg/s (drops a chute disc, then 1>2)
 //   ?debug=drop|chain|tray&t=ms   set up a drop, run the animation for t ms, then freeze
-import { Application } from 'pixi.js'
-import { applyRotation, BOARD, createGame, endTurn, startTurn } from '../engine'
+import { Application, UPDATE_PRIORITY } from 'pixi.js'
+import { applyRotation, BOARD, createGame, createRng, endTurn, startTurn } from '../engine'
 import type { DialId, GameState } from '../engine'
+import { requestMove } from '../ai/client'
 import { createAnimator } from '../render/animator'
 import { createBoardView } from '../render/boardView'
+import type { BoardView } from '../render/boardView'
 import { fitBoard } from '../render/layout'
+import type { Fit } from '../render/layout'
+import type { Sfx } from '../ui/audio'
+import type { Hud } from '../ui/hud'
+import { bindInput } from '../ui/input'
+import { createController } from './controller'
+import type { Controller } from './controller'
 
 const DIALS: readonly DialId[] = [1, 2, 3, 4, 5]
 
@@ -29,92 +36,137 @@ async function start(): Promise<void> {
   host.appendChild(app.canvas)
 
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  const state = createGame({ level: 'beginner', seed: 1 })
   const board = createBoardView(app, BOARD, { reducedMotion })
   app.stage.addChild(board.root)
-  const animator = createAnimator(() => state, board.discs, {
+
+  let fit: Fit = fitBoard(app.screen.width, app.screen.height)
+  const refit = (): void => {
+    fit = fitBoard(app.screen.width, app.screen.height)
+    board.setFit(fit)
+  }
+  refit()
+  app.renderer.on('resize', refit)
+
+  if (import.meta.env.DEV) {
+    const params = new URLSearchParams(location.search)
+    const debug = params.get('debug')
+    if (debug) {
+      debugScene(board, debug, Number(params.get('t') ?? 90), reducedMotion)
+      return // frozen for screenshots
+    }
+  }
+
+  // The animator reads the controller's live state; the controller is made just below.
+  let controller: Controller | null = null
+  const animator = createAnimator(() => controller!.state, board.discs, {
     reducedMotion,
     effects: board.fx,
   })
-  const showDials = (): void => {
-    for (const d of DIALS) {
-      board.dials[d].setRotation(state.rotation[d])
-      board.dials[d].setLocked(state.locked === d)
-    }
-  }
-  showDials()
-  board.discs.sync(state)
+  controller = createController({
+    view: board,
+    animator,
+    ai: { requestMove },
+    hud: createTextHud(host),
+    sfx: silentSfx,
+    rng: createRng(randomSeed()),
+    // Runs before the animator's tick, so new events are claimed before drawing.
+    frames: (cb) => app.ticker.addOnce(() => cb(performance.now()), undefined, UPDATE_PRIORITY.HIGH),
+  })
+  controller.start({ level: 'beginner', seed: randomSeed() })
+  bindInput(app.canvas, () => fit, controller.input)
 
-  const fit = (): void => board.setFit(fitBoard(app.screen.width, app.screen.height))
-  fit()
-  app.renderer.on('resize', fit)
-
-  let spin: (dt: number) => void = () => {}
-  const frame = (dt: number): void => {
-    spin(dt) // before the animator, so new events are claimed before drawing
-    animator.tick(dt)
-    board.tick(dt)
-  }
-
-  if (import.meta.env.DEV) {
-    const debug = new URLSearchParams(location.search).get('debug')
-    if (debug) {
-      const t = Number(new URLSearchParams(location.search).get('t') ?? 90)
-      debugScene(debug, state, (events) => animator.push(events))
-      showDials()
-      for (let at = 0; at < t; at += 10) frame(Math.min(10, t - at))
-      return // frozen for screenshots
-    }
-    spin = spinKey(state, (events) => animator.push(events), showDials)
-  }
-  app.ticker.add((ticker) => frame(ticker.deltaMS))
+  app.ticker.add((ticker) => {
+    animator.tick(ticker.deltaMS)
+    board.tick(ticker.deltaMS)
+  })
 }
 
-/** Dev only: make the player able to turn dial 1 regardless of the seed. */
-function letPlayerTurn(s: GameState): void {
+/** The only use of Math.random: picking seeds (global constraint). */
+function randomSeed(): number {
+  return Math.floor(Math.random() * 0x7fffffff)
+}
+
+const silentSfx: Sfx = {
+  tick() {},
+  clack() {},
+  thunk() {},
+  remoteThunk() {},
+  setMuted() {},
+}
+
+/** A stand-in HUD (Task 13 replaces it): plain text over the board. */
+function createTextHud(host: HTMLElement): Hud {
+  const box = document.createElement('div')
+  box.style.cssText =
+    'position:fixed;top:8px;left:0;right:0;text-align:center;pointer-events:none;' +
+    'font:14px system-ui,sans-serif;color:#bdf2ff;text-shadow:0 0 6px #000'
+  const banner = document.createElement('div')
+  banner.style.cssText = 'font-size:20px;font-weight:600;min-height:26px'
+  const status = document.createElement('div')
+  box.append(banner, status)
+  host.appendChild(box)
+
+  let turn = ''
+  let tray = 0
+  let countdown: number | null = null
+  let bannerTimer = 0
+  const render = (): void => {
+    const parts = [turn, `Computer's tray: ${tray}/5`]
+    if (countdown !== null) parts.push(`Draw in ${countdown} turns`)
+    status.textContent = parts.filter(Boolean).join('  ·  ')
+  }
+  return {
+    setTurn(t) {
+      turn = t === 'you' ? 'Your turn' : t === 'thinking' ? 'Computer is thinking…' : "Computer's turn"
+      render()
+    },
+    announce(text, ms) {
+      banner.textContent = text
+      clearTimeout(bannerTimer)
+      bannerTimer = window.setTimeout(() => (banner.textContent = ''), ms)
+    },
+    setComputerTray(discs) {
+      tray = discs.length
+      render()
+    },
+    setDrawCountdown(n) {
+      countdown = n
+      render()
+    },
+    setMuted() {},
+  }
+}
+
+/** Dev only: set up a drop on a fresh game, run `t` ms of animation, then freeze. */
+function debugScene(
+  board: BoardView,
+  kind: string,
+  t: number,
+  reducedMotion: boolean,
+): void {
+  const s: GameState = createGame({ level: 'beginner', seed: 1 })
+  const animator = createAnimator(() => s, board.discs, { reducedMotion, effects: board.fx })
+  board.discs.sync(s)
   s.toMove = 'player'
   s.locked = null
-}
-
-function debugScene(
-  kind: string,
-  s: GameState,
-  push: (e: ReturnType<typeof applyRotation>) => void,
-): void {
-  letPlayerTurn(s)
   if (kind === 'tray') {
     // pA1 waits in dial 5's 234 deg slot, just short of the tray exit
     s.chutes.player.left.shift()
     s.faces.player[5][3] = 'pA1'
     startTurn(s, 5)
-    push(applyRotation(s, 10))
+    animator.push(applyRotation(s, 10))
   } else {
     startTurn(s, 1)
-    push(applyRotation(s, kind === 'chain' ? 360 : 105))
+    animator.push(applyRotation(s, kind === 'chain' ? 360 : 105))
   }
   endTurn(s)
-}
-
-/** Dev only: key D spins dial 1 a full turn; returns the per-frame step. */
-function spinKey(
-  s: GameState,
-  push: (e: ReturnType<typeof applyRotation>) => void,
-  showDials: () => void,
-): (dt: number) => void {
-  let left = 0
-  window.addEventListener('keydown', (e) => {
-    if (e.key !== 'd' || left > 0 || s.status.kind !== 'playing') return
-    letPlayerTurn(s)
-    startTurn(s, 1)
-    left = 360
-  })
-  return (dt) => {
-    if (left <= 0) return
-    const delta = Math.min(left, (180 * dt) / 1000)
-    left -= delta
-    push(applyRotation(s, delta))
-    if (left <= 0 && s.active) endTurn(s)
-    showDials()
+  for (const d of DIALS) {
+    board.dials[d].setRotation(s.rotation[d])
+    board.dials[d].setLocked(s.locked === d)
+  }
+  for (let at = 0; at < t; at += 10) {
+    animator.tick(Math.min(10, t - at))
+    board.tick(Math.min(10, t - at))
   }
 }
 
