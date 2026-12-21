@@ -6,7 +6,7 @@ tags:
 ---
 # Disc Drop: Design
 
-Companion to the "Disc Drop" rules note in Steve's Obsidian vault. Reference images and the mockup generator are in `docs/mockups/`.
+Companion to the "Disc Drop" rules note in Steve's Obsidian vault. The mockup generator is in `docs/mockups/`.
 
 Marked **(builder's call)** = a default chosen during design that the builder may adjust. Everything else was decided with Steve.
 
@@ -142,7 +142,7 @@ Dial rotations, both faces' slot contents, both players' chutes (queues), both t
 - **Modern glass and glow:** dark slate board with faint horizontal ribs, frosted-glass dials with glowing cyan rims, fine tick marks, the ▲ arrow on each dial and the frame, glowing slot edges, and short recessed glowing channels between dials.
 - **Discs are glowing acrylic tokens:** a translucent puck with a bevelled rim, dotted (knurled) edge, specular highlight and engraved number. Cyan is the main colour, magenta the second (10-disc game).
 - Proportions follow §3.1, so dials sit close together and channels are short.
-- Reference: the approved mockup ("Glass & glow v2", acrylic option). Generator: `docs/mockups/glass_v2.py`. Reference photo and rulebook start-position diagram are also in `docs/mockups/`.
+- Reference: the approved mockup ("Glass & glow v2", acrylic option). Generator: `docs/mockups/glass_v2.py`.
 - Bloom and glow, drop light trails and particle sparkles on landing are encouraged where they help **(builder's call)**.
 
 ### 6.2 What the player sees
