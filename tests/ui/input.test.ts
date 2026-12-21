@@ -114,17 +114,30 @@ describe('bindInput keyboard', () => {
     expect(handlers.grab).not.toHaveBeenCalled()
   })
 
-  it('leaves Enter on a focused button to the button, even with a dial held', () => {
+  it('leaves Enter on a focused button to the button when no dial is held', () => {
     const { handlers } = setup()
     const btn = document.createElement('button')
     document.body.appendChild(btn)
     expect(key('Enter', btn)).toBe(false)
+    expect(handlers.release).not.toHaveBeenCalled()
+  })
+
+  // Playtest bug: with Restart focused, Enter restarted the game instead of ending the turn.
+  it('with a dial held by key, Enter on a focused button lets go of the dial, not the button', () => {
+    const { handlers } = setup()
+    const btn = document.createElement('button')
+    document.body.appendChild(btn)
+    const clicked = vi.fn()
+    btn.addEventListener('click', clicked)
     // digits and arrows still work after clicking (and so focusing) a HUD button
     expect(key('1', btn)).toBe(true)
     expect(key('ArrowRight', btn)).toBe(true)
-    expect(key('Enter', btn)).toBe(false)
-    expect(handlers.release).not.toHaveBeenCalled()
     expect(handlers.rotate).toHaveBeenCalledWith(5)
+    expect(key('Enter', btn)).toBe(true) // prevented: the browser won't activate the button
+    expect(handlers.release).toHaveBeenCalledTimes(1)
+    expect(clicked).not.toHaveBeenCalled()
+    // once let go, Enter belongs to the button again
+    expect(key('Enter', btn)).toBe(false)
   })
 
   it('reset() drops a keyboard hold, so it does not carry into the next game', () => {

@@ -45,21 +45,22 @@ export function unwrapDelta(prevAngle: number, nextAngle: number): number {
 
 /**
  * Keys that belong to the focused element: everything typed into a field, and
- * Enter on a button (it activates it). Digits and arrows on a button still turn
- * dials, so clicking a HUD button (which focuses it) does not disable the keys.
+ * Enter on a button (it activates it) unless a dial is held by key, when Enter
+ * lets go of the dial instead. Digits and arrows on a button still turn dials,
+ * so clicking a HUD button (which focuses it) does not disable the keys.
  */
-const keyBelongsToTarget = (e: KeyboardEvent): boolean => {
+const keyBelongsToTarget = (e: KeyboardEvent, dialHeldByKey: boolean): boolean => {
   const t = e.target
   if (!(t instanceof HTMLElement)) return false
   if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || t.isContentEditable) return true
-  return t.tagName === 'BUTTON' && e.key === 'Enter'
+  return t.tagName === 'BUTTON' && e.key === 'Enter' && !dialHeldByKey
 }
 
 /**
  * Drag a dial round with the pointer, or use the keyboard: keys 1-5 grab a dial,
  * ArrowLeft / ArrowRight turn it 5 deg anticlockwise / clockwise (1 deg with Shift),
- * Enter lets go of a held dial. Only while `enabled()`; Enter on a focused button
- * and keys typed into a form field are left to them.
+ * Enter lets go of a held dial. Only while `enabled()`; keys typed into a form field,
+ * and Enter on a focused button while no dial is held by key, are left to them.
  */
 export function bindInput(
   el: HTMLElement,
@@ -116,7 +117,7 @@ export function bindInput(
       drop()
       return
     }
-    if (held?.by === 'pointer' || keyBelongsToTarget(e)) return
+    if (held?.by === 'pointer' || keyBelongsToTarget(e, held?.by === 'key')) return
     if (e.key >= '1' && e.key <= '5') {
       const dial = Number(e.key) as DialId
       if (held?.dial === dial) return

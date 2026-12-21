@@ -24,14 +24,7 @@ Key documents:
 
 ### Important (fix first)
 
-1. **Enter on a focused HUD button activates the button while a dial is held by keyboard.**
-   - Files: `src/ui/input.ts`, around `keyBelongsToTarget` and the Enter handling (about lines 536 and 605).
-   - Repro: click Restart (or Mute) so it keeps focus, then play by keyboard: `1`, arrow keys, then Enter. Enter goes to the focused button, so Restart throws the game away, or Mute toggles and the dial stays held. The intended behaviour is that the dial is released and the turn ends.
-   - Fix: when a dial is held by key, Enter always belongs to the game (release it and call `preventDefault`), even if the target is a button. When no dial is held, leave Enter to the button.
-   - Update the test in `tests/ui/input.test.ts` (about lines 1086–1097), which currently locks in the wrong behaviour.
-   - Mouse play isn't affected.
-
-2. **On Expert the computer rarely gets a disc into its tray. (Beginner part fixed 2026-12-21; see Decisions.)** Found in playtesting 2026-12-21: the computer's tray panel never fills. It isn't a display bug. The HUD wiring (`onComputerTrayArrival` → `hud.setComputerTray`) is fine, and on Normal the panel fills as expected. The computer really doesn't score.
+1. **On Expert the computer rarely gets a disc into its tray. (Beginner part fixed 2026-12-21; see Decisions.)** Found in playtesting 2026-12-21: the computer's tray panel never fills. It isn't a display bug. The HUD wiring (`onComputerTrayArrival` → `hud.setComputerTray`) is fine, and on Normal the panel fills as expected. The computer really doesn't score.
    - The computer plays at the game's level (`controller.ts` passes `s.level` to the AI). The Beginner AI (`chooseBeginner`, `src/ai/levels.ts`) picks a uniformly random move from the ones that don't lose at once. It has no aim, so it practically never threads a disc through all five dials.
    - Headless measurement (real engine and AI, computer vs a stand-in player, seeds 100+):
 
@@ -95,6 +88,7 @@ Jot issues and ideas from playing here, one line each; rough is fine. Each sessi
 - **Keyboard input** is live only on the game screen.
 - **Computer tray panel:** it updates live from `onComputerTrayArrival`, and is refreshed at game over.
 - **The no-op turn check** uses `Math.abs(Δ) < 1e-9`.
+- **Enter with a dial held by key (fixed 2026-12-21):** Enter always lets go of the dial and is prevented, even when a HUD button has focus, so a focused Restart or Mute no longer fires. With no dial held, Enter is left to the focused button. Checked in real Firefox and Chromium, as well as by the unit test in `tests/ui/input.test.ts`.
 - **Playtest visuals 1–4 (2026-12-21), all in `src/render/`:**
   - Slots have straight sides and a mouth that flares open where it meets the rim circle; only the inner end is rounded (`slotShape` in `dialView.ts`). Slot depth and the disc's resting point are unchanged.
   - Each dial shows its number (the 1–5 key) on the hub, upright and static. The padlock replaces the number while the dial is locked. Hub radius is now `max(13, r × 0.19)` (was `max(11, r × 0.18)`) so the number is readable.
