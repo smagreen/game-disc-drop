@@ -1,6 +1,6 @@
 /**
  * Finds by simulation which of the 120 Expert loading orders the player can
- * sort on this board, and how many turns the best run needed. Writes
+ * sort on this board, and the fewest turns any search run needed. Writes
  * src/ai/solvable.ts. Run with: npx tsx scripts/check-solvability.ts
  *
  * Each order is a solo puzzle: the player's side only, the player moves every
@@ -8,6 +8,8 @@
  * δ only shifts the computer face, so one seed is enough.
  */
 import { writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
+import { Worker, isMainThread, parentPort } from 'node:worker_threads'
 import {
   BOARD,
   angDiff,
@@ -36,6 +38,16 @@ const GAME_SEED = 1
 const BEAM_WIDTHS: readonly number[] = [14, 28]
 /** Turn cap for one beam search. */
 const BEAM_MAX_TURNS = 120
+/**
+ * Extra searches (pass 2) for orders whose pass-1 result is above the median,
+ * so one unlucky detour does not make an order look hard. `seed` replaces SEED.
+ */
+const EXTRA_RUNS: readonly { width: number; seed: number }[] = [
+  { width: 20, seed: 10 },
+  { width: 14, seed: 11 },
+]
+/** Worker threads; the result is the same for any count. */
+const WORKERS = Math.max(1, availableParallelism() - 1)
 
 /** Sweep end points, matching generateMoves' single sweeps. */
 const SWEEP_STEP = 10
@@ -190,57 +202,144 @@ function beam(
   return null
 }
 
-interface Result {
+/** One beam search job: which order, which widths in turn, which RNG seed. */
+interface Job {
+  index: number
+  widths: readonly number[]
+  seed: number
+}
+
+interface Outcome {
+  index: number
   turns: number | null
   width: number | null
 }
 
-function solveOrder(order: Num[], rng: Rng): Result {
-  const start = puzzle(order)
+const ORDERS = permutations([1, 2, 3, 4, 5])
+
+function runJob(job: Job): Outcome {
+  const start = puzzle(ORDERS[job.index] as Num[])
+  const rng = createRng(job.seed)
   const cache = new Map<string, Option[]>()
-  for (const width of BEAM_WIDTHS) {
+  for (const width of job.widths) {
     const turns = beam(start, width, rng, cache)
-    if (turns !== null) return { turns, width }
+    if (turns !== null) return { index: job.index, turns, width }
   }
-  return { turns: null, width: null }
+  return { index: job.index, turns: null, width: null }
+}
+
+/** Runs jobs on a pool of worker threads; results do not depend on scheduling. */
+function runAll(jobs: readonly Job[], onDone: (o: Outcome) => void): Promise<void> {
+  const queue = [...jobs]
+  const size = Math.min(WORKERS, queue.length)
+  return new Promise((resolve, reject) => {
+    let running = size
+    for (let w = 0; w < size; w++) {
+      const worker = new Worker(new URL(import.meta.url))
+      const feed = (): void => {
+        const job = queue.shift()
+        if (job) worker.postMessage(job)
+        else {
+          void worker.terminate()
+          if (--running === 0) resolve()
+        }
+      }
+      worker.on('message', (o: Outcome) => {
+        onDone(o)
+        feed()
+      })
+      worker.on('error', reject)
+      feed()
+    }
+  })
+}
+
+const median = (xs: number[]): number => {
+  const sorted = [...xs].sort((a, b) => a - b)
+  return sorted[Math.floor((sorted.length - 1) / 2)] ?? 0
 }
 
 /**
+ * Pass 1 runs one search per order. Pass 2 runs EXTRA_RUNS more for every
+ * order whose pass-1 result is above the median or missing (with order
+ * arguments: for every listed order). Difficulty is the fewest turns found.
+ *
  * With order arguments ("5,4,3,2,1 ..."), checks just those and writes
  * nothing; otherwise checks all 120 and writes src/ai/solvable.ts.
  */
-function main(): void {
+async function main(): Promise<void> {
   const only = process.argv.slice(2)
-  const all = permutations([1, 2, 3, 4, 5])
+  const keys = ORDERS.map((o) => o.join(','))
+  const unknown = only.filter((k) => !keys.includes(k))
+  if (unknown.length > 0) {
+    console.error(`not a permutation of 1-5: ${unknown.join(' ')}`)
+    process.exitCode = 1
+    return
+  }
+  const indices = keys.flatMap((k, i) => (only.length === 0 || only.includes(k) ? [i] : []))
+  const best = new Map<number, number>()
+  const t0 = Date.now()
+  const log = (pass: string, o: Outcome): void => {
+    const prev = best.get(o.index)
+    if (o.turns !== null && (prev === undefined || o.turns < prev)) best.set(o.index, o.turns)
+    const secs = ((Date.now() - t0) / 1000).toFixed(0)
+    const what = o.turns === null ? 'UNSOLVED' : `${o.turns} turns (beam ${o.width})`
+    console.log(`${pass} [${o.index + 1}/120] ${keys[o.index]}: ${what}  ${secs}s`)
+  }
+
+  const first = new Map<number, number | null>()
+  await runAll(
+    indices.map((index) => ({ index, widths: BEAM_WIDTHS, seed: SEED * 1000 + index })),
+    (o) => {
+      first.set(o.index, o.turns)
+      log('pass 1', o)
+    },
+  )
+  const cut = median([...first.values()].filter((t): t is number => t !== null))
+  const retry = indices.filter((i) => {
+    const t = first.get(i)
+    return only.length > 0 || t === null || t === undefined || t > cut
+  })
+  console.log(`\npass 1 median ${cut}; ${retry.length} orders get ${EXTRA_RUNS.length} extra runs`)
+  await runAll(
+    retry.flatMap((index) =>
+      EXTRA_RUNS.map((r) => ({ index, widths: [r.width], seed: r.seed * 1000 + index })),
+    ),
+    (o) => log('pass 2', o),
+  )
+
   const difficulty: Record<string, number> = {}
   const unsolvable: string[] = []
-  const t0 = Date.now()
-  all.forEach((order, i) => {
-    const k = order.join(',')
-    if (only.length > 0 && !only.includes(k)) return
-    // One RNG per order, so a subset run reproduces the full run's result.
-    const r = solveOrder(order, createRng(SEED * 1000 + i))
-    if (r.turns === null) unsolvable.push(k)
-    else difficulty[k] = r.turns
-    const secs = ((Date.now() - t0) / 1000).toFixed(0)
-    const what = r.turns === null ? 'UNSOLVED' : `${r.turns} turns (beam ${r.width})`
-    console.log(`[${i + 1}/120] ${k}: ${what}  ${secs}s`)
-  })
-
-  const solvedCount = Object.keys(difficulty).length
-  console.log(`\nsolved ${solvedCount}, unsolvable ${unsolvable.length}`)
+  for (const i of indices) {
+    const t = best.get(i)
+    if (t === undefined) unsolvable.push(keys[i] as string)
+    else difficulty[keys[i] as string] = t
+  }
+  const turns = Object.values(difficulty)
+  const solvedCount = turns.length
+  const secs = ((Date.now() - t0) / 1000).toFixed(0)
+  console.log(`\nsolved ${solvedCount}, unsolvable ${unsolvable.length}  (${secs}s)`)
+  if (solvedCount > 0) {
+    console.log(`difficulty ${Math.min(...turns)}-${Math.max(...turns)} turns`)
+  }
   if (unsolvable.length > 0) console.log(`unsolvable: ${unsolvable.join(' ')}`)
   if (only.length > 0) return
 
+  const extras = EXTRA_RUNS.map((r) => `width ${r.width} seed ${r.seed}`).join(', ')
   const body = [
     '// Generated by scripts/check-solvability.ts. Do not edit by hand.',
-    `// Search: beam widths ${BEAM_WIDTHS.join(', ')}, ≤${BEAM_MAX_TURNS} turns, seed ${SEED}.`,
+    `// Pass 1: beam width ${BEAM_WIDTHS.join(', then ')} (≤${BEAM_MAX_TURNS} turns), seed ${SEED}.`,
+    `// Pass 2, for orders above the pass-1 median (${cut} turns): ${extras}.`,
     `// Solved ${solvedCount}, unsolvable ${unsolvable.length}.`,
     '',
     '/** Loading orders ("a,b,c,d,e", first disc to drop first) no search run could sort. */',
     `export const UNSOLVABLE_ORDERS: readonly string[] = ${JSON.stringify(unsolvable)}`,
     '',
-    '/** Fewest player turns any successful run needed, per solved order. */',
+    '/**',
+    ' * Fewest player turns found across all successful search runs, per solved',
+    ' * order. An upper bound, not an optimum: the search uses single-sweep moves',
+    ' * only and ignores the lock rule.',
+    ' */',
     'export const ORDER_DIFFICULTY: Readonly<Record<string, number>> = {',
     ...Object.entries(difficulty).map(([k, v]) => `  '${k}': ${v},`),
     '}',
@@ -250,4 +349,8 @@ function main(): void {
   console.log(`wrote ${OUT.pathname}`)
 }
 
-main()
+if (isMainThread) {
+  await main()
+} else {
+  parentPort?.on('message', (job: Job) => parentPort?.postMessage(runJob(job)))
+}
