@@ -130,7 +130,10 @@ async function start(): Promise<void> {
   if (import.meta.env.MODE !== 'production') {
     ;(window as unknown as { __discDrop: unknown }).__discDrop = { controller: game, getFit: () => fit }
   }
-  bindInput(app.canvas, () => fit, game.input)
+  // Dial keys and grabs only on the game screen, once a game has started.
+  const input = bindInput(app.canvas, () => fit, game.input, {
+    enabled: () => preview === null && !screens.showing,
+  })
 
   /** The last game's settings, for Play again and Restart. */
   let last: { level: Level; computerOrder?: Num[] } = { level: prefs.lastLevel }
@@ -138,6 +141,7 @@ async function start(): Promise<void> {
 
   const startGame = (level: Level, computerOrder?: Num[]): void => {
     clearTimeout(endTimer)
+    input.reset()
     last = { level, computerOrder }
     prefs.lastLevel = level
     savePrefs(prefs)
@@ -156,6 +160,7 @@ async function start(): Promise<void> {
 
   const showTitle = (): void => {
     clearTimeout(endTimer)
+    input.reset()
     hud.hide()
     screens.show(
       createTitleScreen({

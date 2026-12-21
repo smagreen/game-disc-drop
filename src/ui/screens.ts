@@ -10,6 +10,8 @@ import { LEVELS } from './text'
 export interface ScreenHost {
   /** Replace the current screen; null shows the game alone. */
   show(screen: HTMLElement | null): void
+  /** True while a screen (not the game alone) is shown. */
+  readonly showing: boolean
 }
 
 export function createScreenHost(host: HTMLElement): ScreenHost {
@@ -21,6 +23,9 @@ export function createScreenHost(host: HTMLElement): ScreenHost {
       if (!screen) return
       host.appendChild(screen)
       screen.querySelector<HTMLElement>('[autofocus]')?.focus()
+    },
+    get showing() {
+      return current !== null
     },
   }
 }

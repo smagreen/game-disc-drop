@@ -13,6 +13,19 @@ export interface InputHandlers {
   release(): void
 }
 
+export interface InputOptions {
+  /** True only while the game screen is showing; keys and grabs are ignored otherwise. */
+  enabled: () => boolean
+  geo?: Geometry
+}
+
+export interface InputBinding {
+  /** Forget any held dial without releasing it (the game it belonged to is gone). */
+  reset(): void
+  /** Remove every listener. */
+  dispose(): void
+}
+
 const DIALS: readonly DialId[] = [1, 2, 3, 4, 5]
 const KEY_STEP_DEG = 5
 const FINE_KEY_STEP_DEG = 1
@@ -31,16 +44,29 @@ export function unwrapDelta(prevAngle: number, nextAngle: number): number {
 }
 
 /**
+ * Keys that belong to the focused element: everything typed into a field, and
+ * Enter on a button (it activates it). Digits and arrows on a button still turn
+ * dials, so clicking a HUD button (which focuses it) does not disable the keys.
+ */
+const keyBelongsToTarget = (e: KeyboardEvent): boolean => {
+  const t = e.target
+  if (!(t instanceof HTMLElement)) return false
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName) || t.isContentEditable) return true
+  return t.tagName === 'BUTTON' && e.key === 'Enter'
+}
+
+/**
  * Drag a dial round with the pointer, or use the keyboard: keys 1-5 grab a dial,
  * ArrowLeft / ArrowRight turn it 5 deg anticlockwise / clockwise (1 deg with Shift),
- * Enter lets go. Returns a function that removes every listener.
+ * Enter lets go of a held dial. Only while `enabled()`; Enter on a focused button
+ * and keys typed into a form field are left to them.
  */
 export function bindInput(
   el: HTMLElement,
   fitRef: () => Fit,
   handlers: InputHandlers,
-  geo: Geometry = BOARD,
-): () => void {
+  { enabled, geo = BOARD }: InputOptions,
+): InputBinding {
   let held: { by: 'pointer'; id: number; dial: DialGeo; angle: number } | { by: 'key'; dial: DialId } | null =
     null
 
@@ -57,8 +83,15 @@ export function bindInput(
     handlers.release()
   }
 
+  /** Forget the hold without calling release. */
+  const drop = (): void => {
+    const was = held
+    held = null // first: releasing capture fires lostpointercapture
+    if (was?.by === 'pointer' && el.hasPointerCapture?.(was.id)) el.releasePointerCapture(was.id)
+  }
+
   const onDown = (e: PointerEvent): void => {
-    if (held) return
+    if (held || !enabled()) return
     const p = boardPoint(e)
     const dial = dialAt(p.x, p.y)
     if (!dial || !handlers.grab(dial.id)) return
@@ -79,7 +112,11 @@ export function bindInput(
     if (held?.by === 'pointer' && held.id === e.pointerId) letGo()
   }
   const onKey = (e: KeyboardEvent): void => {
-    if (held?.by === 'pointer') return
+    if (!enabled()) {
+      drop()
+      return
+    }
+    if (held?.by === 'pointer' || keyBelongsToTarget(e)) return
     if (e.key >= '1' && e.key <= '5') {
       const dial = Number(e.key) as DialId
       if (held?.dial === dial) return
@@ -88,7 +125,7 @@ export function bindInput(
     } else if (held && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       const step = e.shiftKey ? FINE_KEY_STEP_DEG : KEY_STEP_DEG
       handlers.rotate(e.key === 'ArrowLeft' ? -step : step)
-    } else if (e.key === 'Enter') {
+    } else if (held && e.key === 'Enter') {
       letGo()
     } else {
       return
@@ -103,12 +140,15 @@ export function bindInput(
   el.addEventListener('pointercancel', onUp)
   el.addEventListener('lostpointercapture', onUp)
   window.addEventListener('keydown', onKey)
-  return () => {
-    el.removeEventListener('pointerdown', onDown)
-    el.removeEventListener('pointermove', onMove)
-    el.removeEventListener('pointerup', onUp)
-    el.removeEventListener('pointercancel', onUp)
-    el.removeEventListener('lostpointercapture', onUp)
-    window.removeEventListener('keydown', onKey)
+  return {
+    reset: drop,
+    dispose() {
+      el.removeEventListener('pointerdown', onDown)
+      el.removeEventListener('pointermove', onMove)
+      el.removeEventListener('pointerup', onUp)
+      el.removeEventListener('pointercancel', onUp)
+      el.removeEventListener('lostpointercapture', onUp)
+      window.removeEventListener('keydown', onKey)
+    },
   }
 }

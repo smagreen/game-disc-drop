@@ -1,7 +1,12 @@
 import { expect, test } from '@playwright/test'
+import { BOARD } from '../src/engine/geometry'
+import type { DialId } from '../src/engine/types'
 
 interface Hook {
-  controller: { phase: string; state: { rotation: Record<number, number> } }
+  controller: {
+    phase: string
+    state: { rotation: Record<number, number>; locked: number | null }
+  }
   getFit: () => { scale: number; offsetX: number; offsetY: number }
 }
 declare global {
@@ -10,9 +15,8 @@ declare global {
   }
 }
 
-// Dial 1 in board units (576 x 830 board).
-const DIAL = { cx: 291, cy: 190, r: 62 }
 const SWEEP_DEG = 105
+const DIALS: readonly DialId[] = [1, 2, 3, 4, 5]
 
 for (const vp of [
   { name: 'desktop', width: 1280, height: 800 },
@@ -36,7 +40,13 @@ for (const vp of [
     await page.waitForFunction(() => window.__discDrop.controller.phase === 'playerTurn', null, {
       timeout: 15_000,
     })
-    const before = await page.evaluate(() => window.__discDrop.controller.state.rotation[1])
+    // The computer's first turn may have locked a dial: turn one that is free.
+    const locked = await page.evaluate(() => window.__discDrop.controller.state.locked)
+    const dialId = DIALS.find((d) => d !== locked)!
+    const DIAL = BOARD.dials[dialId]
+    const rotationOf = (id: DialId) =>
+      page.evaluate((d) => window.__discDrop.controller.state.rotation[d], id)
+    const before = await rotationOf(dialId)
 
     const box = await page.locator('canvas').boundingBox()
     if (!box) throw new Error('no canvas')
@@ -58,7 +68,7 @@ for (const vp of [
     await page.waitForFunction(() => window.__discDrop.controller.phase !== 'playerTurn', null, {
       timeout: 5000,
     })
-    const after = await page.evaluate(() => window.__discDrop.controller.state.rotation[1])
+    const after = await rotationOf(dialId)
     expect(after).not.toBe(before)
     expect(errors).toEqual([])
   })
