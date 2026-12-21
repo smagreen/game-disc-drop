@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createGame } from '../../src/engine/state'
+import { createEmptyState, createGame } from '../../src/engine/state'
 import type { GameState } from '../../src/engine/state'
 import { applyRotation, canTurn, endTurn, startTurn } from '../../src/engine/turn'
 import type { GameEvent } from '../../src/engine/turn'
@@ -102,5 +102,68 @@ describe('turn', () => {
     const s = fresh()
     startTurn(s, 1)
     expect(applyRotation(s, 0)).toEqual([])
+  })
+
+  it('fast equals slow with fractional and negative increments', () => {
+    const plan: [number, number[]][] = [
+      [1, [0.25, 0.3, 0.7, -0.7, 3.1]],
+      [2, [0.3, 0.3, 0.7, 3.1, -0.7]],
+    ]
+    for (const level of ['beginner', 'normal'] as const) {
+      for (const side of ['player', 'computer'] as const) {
+        for (let seed = 1; seed <= 15; seed++) {
+          for (const [dial, incs] of plan) {
+            const mk = () => {
+              const s = createGame({ level, seed })
+              s.toMove = side
+              startTurn(s, dial as 1 | 2)
+              return s
+            }
+            const slow = mk()
+            const fast = mk()
+            const slowEv: GameEvent[] = []
+            let total = 0
+            for (let r = 0; r < 120; r++) {
+              for (const d of incs) {
+                slowEv.push(...applyRotation(slow, d))
+                total += d
+              }
+            }
+            const fastEv = applyRotation(fast, total)
+            expect(strip(slowEv)).toEqual(strip(fastEv))
+            expect(noStep(slow)).toEqual(noStep(fast))
+          }
+        }
+      }
+    }
+  })
+
+  it('endTurn when over clears active and changes nothing else', () => {
+    const s = fresh()
+    startTurn(s, 1)
+    applyRotation(s, 20)
+    s.status = { kind: 'over', winner: null, reason: { type: 'noProgress' } }
+    const before = { ...structuredClone(s), active: null }
+    expect(endTurn(s)).toEqual({ counted: false })
+    expect(s).toEqual(before)
+  })
+
+  it('noProgressTurns increments on a counted turn without tray arrivals', () => {
+    const s = fresh()
+    startTurn(s, 3)
+    applyRotation(s, 40)
+    endTurn(s)
+    expect(s.noProgressTurns).toBe(1)
+  })
+
+  it('noProgressTurns resets on a tray arrival', () => {
+    const s = createEmptyState()
+    s.noProgressTurns = 7
+    s.faces.player[5][0] = 'pA1'
+    startTurn(s, 5)
+    applyRotation(s, 222)
+    expect(s.trays.player).toEqual(['pA1'])
+    expect(endTurn(s)).toEqual({ counted: true })
+    expect(s.noProgressTurns).toBe(0)
   })
 })

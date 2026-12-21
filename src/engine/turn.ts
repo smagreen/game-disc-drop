@@ -27,22 +27,14 @@ export function startTurn(s: GameState, dial: DialId): void {
   s.active = { dial, startRotation: s.rotation[dial], transfers: 0, trayArrivals: 0 }
 }
 
-/** Sample angles for a sweep a -> b: grid points strictly between, then b. */
+/** Grid sample angles k * step in (a, b], in the direction of travel. */
 function sweepAngles(a: number, b: number, step: number): number[] {
   const out: number[] = []
-  let last: number | null = null
   if (b > a) {
-    for (let k = Math.floor(a / step) + 1; k * step < b; k++) {
-      last = k * step
-      out.push(last)
-    }
+    for (let k = Math.floor(a / step) + 1; k * step <= b; k++) out.push(k * step)
   } else {
-    for (let k = Math.ceil(a / step) - 1; k * step > b; k--) {
-      last = k * step
-      out.push(last)
-    }
+    for (let k = Math.ceil(a / step) - 1; k * step >= b; k--) out.push(k * step)
   }
-  if (last !== b) out.push(b)
   return out
 }
 
@@ -59,7 +51,8 @@ export function applyRotation(
   const dial = active.dial
   const mover = s.toMove
   const events: GameEvent[] = []
-  for (const angle of sweepAngles(s.rotation[dial], s.rotation[dial] + deltaDeg, geo.step)) {
+  const target = s.rotation[dial] + deltaDeg
+  for (const angle of sweepAngles(s.rotation[dial], target, geo.step)) {
     s.rotation[dial] = angle
     s.stepCounter++
     const transfers = resolveTransfers(s, geo)
@@ -68,9 +61,11 @@ export function applyRotation(
     judgeStep(s, transfers, mover)
     if (isOver(s)) {
       events.push({ type: 'gameOver', step: s.stepCounter, status: s.status })
-      break
+      return events
     }
   }
+  // Off-grid end point: rest there without resolving, so drags stay path-independent.
+  s.rotation[dial] = target
   return events
 }
 
@@ -78,6 +73,7 @@ export function endTurn(s: GameState): { counted: boolean } {
   const active = s.active
   if (!active) throw new Error('no active turn')
   s.active = null
+  if (isOver(s)) return { counted: false }
   if (s.rotation[active.dial] === active.startRotation && active.transfers === 0) {
     return { counted: false }
   }
