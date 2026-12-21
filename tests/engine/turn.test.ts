@@ -159,6 +159,8 @@ describe('turn', () => {
   it('noProgressTurns resets on a tray arrival', () => {
     const s = createEmptyState()
     s.noProgressTurns = 7
+    s.discs.pA1 = { id: 'pA1', owner: 'player', colour: 'A', n: 1 }
+    s.discs.pA2 = { id: 'pA2', owner: 'player', colour: 'A', n: 2 }
     s.faces.player[5][0] = 'pA1'
     startTurn(s, 5)
     applyRotation(s, 222)

@@ -135,6 +135,24 @@ describe('rules', () => {
     })
   })
 
+  it('throws on an arrival whose disc is not in s.discs', () => {
+    const s = setup()
+    expect(() => judgeStep(s, arrive(s, ['player', 'zzz']), 'player')).toThrow(/zzz/)
+  })
+
+  it('a side with no discs cannot win; the other side can', () => {
+    const s = createEmptyState()
+    for (const n of NUMS) s.discs[`pA${n}`] = { id: `pA${n}`, owner: 'player', colour: 'A', n }
+    s.active = { dial: 5, startRotation: 0, transfers: 0, trayArrivals: 0 }
+    s.trays.player = ['pA1', 'pA2', 'pA3', 'pA4']
+    judgeStep(s, arrive(s, ['player', 'pA5']), 'computer')
+    expect(s.status).toEqual({
+      kind: 'over',
+      winner: 'player',
+      reason: { type: 'allHome', side: 'player' },
+    })
+  })
+
   it('does nothing once the game is over', () => {
     const s = setup()
     s.status = { kind: 'over', winner: null, reason: { type: 'noProgress' } }
@@ -208,6 +226,7 @@ describe('rules', () => {
     const s = createGame({ level: 'beginner', seed: 3 })
     s.toMove = 'player'
     s.rotation[5] = 240 - 18 - 1
+    s.chutes.player.left = s.chutes.player.left.filter((id) => id !== 'pA3')
     s.faces.player[5][0] = 'pA3'
     startTurn(s, 5)
     const events = applyRotation(s, 50)

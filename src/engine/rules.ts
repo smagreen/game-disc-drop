@@ -52,7 +52,7 @@ export function judgeStep(s: GameState, events: TransferEvent[], mover: Side): v
   for (const e of arrivals) {
     const side = e.to.kind === 'tray' ? e.to.side : e.side
     const disc = s.discs[e.disc]
-    if (!disc) continue
+    if (!disc) throw new Error(`judgeStep: unknown disc ${e.disc}`)
     const expected = nextFor(s, trays[side], disc.colour)
     if (expected !== disc.n && expected !== null && !firstViolation[side]) {
       firstViolation[side] = { side, disc: e.disc, expected }
@@ -73,7 +73,7 @@ export function judgeStep(s: GameState, events: TransferEvent[], mover: Side): v
 
   const owned = (side: Side): number =>
     Object.values(s.discs).filter((d) => d.owner === side).length
-  // A side that owns no discs (bare test fixtures) cannot win.
+  // Deliberate: a side with no discs cannot win (supports solo simulations, e.g. the AI in Task 7).
   const home = (side: Side): boolean => owned(side) > 0 && s.trays[side].length === owned(side)
   const winner = home(mover) ? mover : home(other(mover)) ? other(mover) : null
   if (winner) over(s, winner, { type: 'allHome', side: winner })
