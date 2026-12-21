@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { cloneState, createEmptyState, createGame } from '../../src/engine'
+import { BOARD, cloneState, createEmptyState, createGame } from '../../src/engine'
 import type { Disc, GameState, Num, Side } from '../../src/engine'
 import { generateMoves } from '../../src/ai/moves'
 import { observe, toSoloState } from '../../src/ai/observation'
-import { score } from '../../src/ai/evaluate'
+import {
+  DIAL_PROGRESS,
+  ENTRY_ALIGN_VALUE,
+  EXIT_ALIGN_VALUE,
+  score,
+  TRAY_DISC_VALUE,
+} from '../../src/ai/evaluate'
 import { simulate, simulateMoves } from '../../src/ai/simulate'
 
 function midGame(): GameState {
@@ -159,7 +165,29 @@ describe('score', () => {
     expect(score(low, 'computer')).toBeGreaterThan(score(mid, 'computer'))
     expect(score(mid, 'computer')).toBeGreaterThan(score(high, 'computer'))
     expect(score(high, 'computer')).toBeGreaterThan(score(chute, 'computer'))
-    expect(score(d4, 'computer')).toBe(score(mid, 'computer'))
+    // dial 4 is past dial 3 (3>4 is a real transfer), so it must score higher
+    expect(score(d4, 'computer')).toBeGreaterThan(score(mid, 'computer'))
+  })
+
+  it('scores every transfer above sitting fully aligned before it', () => {
+    const maxAlign = EXIT_ALIGN_VALUE + ENTRY_ALIGN_VALUE
+    for (const link of BOARD.links) {
+      expect(DIAL_PROGRESS[link.to] - DIAL_PROGRESS[link.from]).toBeGreaterThan(maxAlign)
+    }
+    expect(TRAY_DISC_VALUE - DIAL_PROGRESS[5]).toBeGreaterThan(maxAlign)
+
+    // Concretely: aligned at dial 3's exit to dial 4 (210), with dial 4's slot 0 at the entry (60).
+    const aligned = solo((s, add) => {
+      s.faces.computer[3][0] = add(1) // 90 + 120 = 210
+      s.rotation[3] = 120
+      s.rotation[4] = 60
+    })
+    const moved = solo((s, add) => {
+      s.faces.computer[4][0] = add(1)
+      s.rotation[3] = 120
+      s.rotation[4] = 60
+    })
+    expect(score(moved, 'computer')).toBeGreaterThan(score(aligned, 'computer'))
   })
 
   it('values tray discs and penalises wrong discs in dial 5', () => {

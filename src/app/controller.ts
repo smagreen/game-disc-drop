@@ -69,6 +69,8 @@ export function createController(deps: ControllerDeps): Controller {
   let game = 0
   let playerHolding = false
   let tickTravel = 0
+  /** Computer discs shown in the HUD tray panel: those whose arrival has played. */
+  let shownTray: string[] = []
   const overCbs: ((s: Status) => void)[] = []
 
   const current = (): GameState => {
@@ -83,7 +85,16 @@ export function createController(deps: ControllerDeps): Controller {
   animator.onLand((e) => {
     if (e.to.kind === 'tray') sfx.thunk()
   })
-  animator.onComputerTrayArrival(() => sfx.remoteThunk())
+  const showComputerTray = (ids: readonly string[]): void => {
+    const s = current()
+    shownTray = [...ids]
+    hud.setComputerTray(shownTray.map((id) => s.discs[id]!))
+  }
+  // The panel changes with the sound, not ahead of the animation.
+  animator.onComputerTrayArrival((disc) => {
+    sfx.remoteThunk()
+    showComputerTray([...shownTray, disc])
+  })
 
   const syncDials = (): void => {
     const s = current()
@@ -114,6 +125,7 @@ export function createController(deps: ControllerDeps): Controller {
   const finishGame = (): void => {
     phase = 'over'
     hud.setTurn('over')
+    hud.setDrawCountdown(null)
     const g = game
     const whenSettled = (): void => {
       if (g !== game) return
@@ -121,7 +133,9 @@ export function createController(deps: ControllerDeps): Controller {
         frames(whenSettled)
         return
       }
-      const { status, level } = current()
+      const { status, level, trays } = current()
+      // Everything has played by now; the final tray may hold a disc no counted turn showed.
+      showComputerTray(trays.computer)
       hud.announce(endText(status, 'player', level).title, RESULT_MS)
       for (const cb of overCbs) cb(status)
     }
@@ -130,7 +144,6 @@ export function createController(deps: ControllerDeps): Controller {
 
   const afterCountedTurn = (): void => {
     const s = current()
-    hud.setComputerTray(s.trays.computer.map((id) => s.discs[id]!))
     hud.setDrawCountdown(
       s.noProgressTurns >= DRAW_COUNTDOWN_FROM ? DRAW_AFTER_TURNS - s.noProgressTurns : null,
     )
@@ -265,7 +278,7 @@ export function createController(deps: ControllerDeps): Controller {
       animator.reset()
       syncDials()
       view.discs.sync(state)
-      hud.setComputerTray([])
+      showComputerTray([])
       hud.setDrawCountdown(null)
       hud.announce(state.toMove === 'player' ? 'You go first' : 'The computer goes first', INTRO_MS)
       const g = game

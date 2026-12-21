@@ -6,7 +6,10 @@ export type FrameScheduler = (cb: (nowMs: number) => void) => void
 
 export interface FrameQueue {
   schedule: FrameScheduler
-  /** Run the callbacks scheduled before this call; ones they schedule wait for the next drain. */
+  /**
+   * Run the callbacks scheduled before this call; ones they schedule wait for the next drain.
+   * A callback that throws is reported with console.error and the rest still run.
+   */
   drain(nowMs: number): void
 }
 
@@ -17,7 +20,14 @@ export function createFrameQueue(): FrameQueue {
       queue.push(cb)
     },
     drain(nowMs) {
-      for (const cb of queue.splice(0)) cb(nowMs)
+      for (const cb of queue.splice(0)) {
+        // One failing callback must not drop the rest (e.g. stall a computer turn).
+        try {
+          cb(nowMs)
+        } catch (err) {
+          console.error('frame callback failed', err)
+        }
+      }
     },
   }
 }

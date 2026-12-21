@@ -84,7 +84,7 @@ export function createSfx(muted = false): WebSfx {
             data[i] = (x / 0x3fffffff - 1) * 0.9
           }
         }
-        if (ctx.state === 'suspended') void ctx.resume()
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {})
       } catch {
         ctx = null // audio unavailable: stay silent
       }

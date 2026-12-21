@@ -74,7 +74,8 @@ export function endTurn(s: GameState): { counted: boolean } {
   if (!active) throw new Error('no active turn')
   s.active = null
   if (isOver(s)) return { counted: false }
-  if (s.rotation[active.dial] === active.startRotation && active.transfers === 0) {
+  // Tolerant compare: an off-grid there-and-back (r + 30 - 30) is not exactly r in floats.
+  if (Math.abs(s.rotation[active.dial] - active.startRotation) < 1e-9 && active.transfers === 0) {
     return { counted: false }
   }
   s.locked = active.dial

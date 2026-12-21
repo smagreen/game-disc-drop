@@ -108,13 +108,40 @@ function expectedValue(c: Scored, me: Side, rng: Rng, deadline: number): number 
 }
 
 /**
- * Anytime search: candidates are evaluated best-first, and when the budget
- * runs out the best fully evaluated one wins (or the best one-move candidate).
+ * One-move options under the deadline: dials are ranked in random order, one
+ * dial's moves at a time (so a sweep is still shared), until time runs out.
+ * Ranking continues past the deadline only until some option is found.
+ */
+function rankedOneMoveOptions(
+  s: GameState,
+  side: Side,
+  moves: readonly Move[],
+  rng: Rng,
+  deadline: number,
+): Scored[] {
+  const byDial = new Map<DialId, Move[]>()
+  for (const m of moves) {
+    const list = byDial.get(m.dial) ?? []
+    list.push(m)
+    byDial.set(m.dial, list)
+  }
+  const options: Scored[] = []
+  for (const group of rng.shuffle([...byDial.values()])) {
+    if (options.length > 0 && now() >= deadline) break
+    options.push(...oneMoveOptions(s, side, group))
+  }
+  return options
+}
+
+/**
+ * Anytime search: one-move candidates are ranked, then evaluated best-first,
+ * all under the budget; when it runs out the best fully evaluated one wins (or
+ * the best one-move candidate ranked so far).
  */
 function chooseExpert(o: Observation, rng: Rng, budgetMs: number): Move {
   const deadline = now() + budgetMs
   const moves = generateMoves(o)
-  const options = oneMoveOptions(toSoloState(o), o.me, moves)
+  const options = rankedOneMoveOptions(toSoloState(o), o.me, moves, rng, deadline)
   if (options.length === 0) return rng.pick(moves)
 
   const ranked = rng

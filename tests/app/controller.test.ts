@@ -340,19 +340,56 @@ describe('controller', () => {
     expect(input(c).grab(1)).toBe(false)
   })
 
-  it('updates the computer tray after a counted turn, and the draw countdown from 20', async () => {
+  it('shows the draw countdown from 20 turns without progress', async () => {
     const { c, hud } = rig()
     c.state.noProgressTurns = 18
     await vi.advanceTimersByTimeAsync(INTRO_MS)
     playerTurn(c)
-    expect(hud.setComputerTray).toHaveBeenLastCalledWith([])
     expect(hud.setDrawCountdown).toHaveBeenLastCalledWith(null) // 19
 
     await vi.advanceTimersByTimeAsync(2000) // the computer's turn: 20
     expect(c.phase).toBe('playerTurn')
     expect(c.state.noProgressTurns).toBe(20)
     expect(hud.setDrawCountdown).toHaveBeenLastCalledWith(10)
-    expect(hud.setComputerTray).toHaveBeenCalledTimes(3) // start, and two turns
+  })
+
+  it('updates the computer tray panel as each computer disc arrives (with its sound)', async () => {
+    const { c, hud, animator, sfx } = rig()
+    expect(hud.setComputerTray).toHaveBeenLastCalledWith([])
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    for (const cb of animator.trayCbs) cb('cA1')
+    expect(sfx.remoteThunk).toHaveBeenCalledTimes(1)
+    expect(hud.setComputerTray).toHaveBeenLastCalledWith([c.state.discs.cA1])
+    for (const cb of animator.trayCbs) cb('cA2')
+    expect(hud.setComputerTray).toHaveBeenLastCalledWith([c.state.discs.cA1, c.state.discs.cA2])
+    // a new game starts with an empty panel
+    c.start({ level: 'beginner', seed: 2 })
+    expect(hud.setComputerTray).toHaveBeenLastCalledWith([])
+    for (const cb of animator.trayCbs) cb('cA1')
+    expect(hud.setComputerTray).toHaveBeenLastCalledWith([c.state.discs.cA1])
+  })
+
+  it('at the end, shows every computer tray disc and hides the draw countdown', async () => {
+    const { c, hud } = rig(() => Promise.resolve({ dial: 5, path: [90] }))
+    const over: Status[] = []
+    c.onOver((st) => over.push(st))
+    // cA1-cA4 are home; cA5 waits in dial 5's 162 deg slot (no delta): +78 deg drops it
+    const s = c.state
+    s.delta[5] = 0
+    s.chutes.computer.left = []
+    s.trays.computer = ['cA1', 'cA2', 'cA3', 'cA4']
+    s.faces.computer[5][2] = 'cA5'
+    s.noProgressTurns = 25
+    await vi.advanceTimersByTimeAsync(INTRO_MS)
+    playerTurn(c) // 26 turns: the countdown shows 4
+    expect(hud.setDrawCountdown).toHaveBeenLastCalledWith(4)
+
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(c.state.status).toMatchObject({ kind: 'over', winner: 'computer', reason: { type: 'allHome' } })
+    expect(over).toHaveLength(1)
+    const lastTray = vi.mocked(hud.setComputerTray).mock.lastCall?.[0]
+    expect(lastTray?.map((d) => d.id)).toEqual(['cA1', 'cA2', 'cA3', 'cA4', 'cA5'])
+    expect(hud.setDrawCountdown).toHaveBeenLastCalledWith(null)
   })
 
   it('ticks every 10 deg of turning, and wires the animator sound hooks', async () => {

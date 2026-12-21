@@ -72,6 +72,18 @@ describe('turn', () => {
     expect(s.active).toBeNull()
   })
 
+  it('no-op release from an off-grid start, despite float noise', () => {
+    const s = fresh()
+    s.locked = 4
+    s.rotation[3] = 0.7 // 0.7 + 30 - 30 !== 0.7 in floating point
+    startTurn(s, 3)
+    applyRotation(s, 30)
+    applyRotation(s, -30)
+    expect(s.active?.transfers).toBe(0)
+    expect(endTurn(s)).toEqual({ counted: false })
+    expect(s.toMove).toBe('player')
+  })
+
   it('startTurn on locked dial throws', () => {
     const s = fresh()
     s.locked = 3

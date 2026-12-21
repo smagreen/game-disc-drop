@@ -4,8 +4,12 @@ import type { Colour, DialId, GameState, Side } from '../engine'
 export const WIN_SCORE = 1_000_000
 /** Value of each correctly placed tray disc. */
 export const TRAY_DISC_VALUE = 100
-/** Progress for the next-needed disc of a colour by dial (a chute disc is worth 0). */
-export const DIAL_PROGRESS: Record<DialId, number> = { 1: 10, 2: 20, 3: 30, 4: 30, 5: 40 }
+/**
+ * Progress for the next-needed disc of a colour by dial (a chute disc is worth 0).
+ * Every link goes to a higher-numbered dial, so steps of 10 make each transfer
+ * (and the tray, at TRAY_DISC_VALUE) worth more than full alignment before it.
+ */
+export const DIAL_PROGRESS: Record<DialId, number> = { 1: 10, 2: 20, 3: 30, 4: 40, 5: 50 }
 /** Risk per wrong-number disc waiting in dial 5 (it may fall into the tray). */
 export const WRONG_IN_DIAL5_RISK = 35
 /** Alignment bonuses fall off linearly to 0 at this many degrees from the target angle. */
@@ -15,8 +19,9 @@ export const EXIT_ALIGN_VALUE = 6
 /**
  * Max extra bonus as the downstream dial's nearest empty slot nears the
  * matching entry (the tray always counts as open). Scaled by exit closeness.
- * EXIT + ENTRY stays below one dial step of DIAL_PROGRESS, so a real transfer
- * always beats sitting aligned.
+ * EXIT + ENTRY (9) stays below the smallest DIAL_PROGRESS step of any link
+ * (10), and below TRAY_DISC_VALUE - DIAL_PROGRESS[5], so a real transfer always
+ * beats sitting aligned.
  */
 export const ENTRY_ALIGN_VALUE = 3
 
