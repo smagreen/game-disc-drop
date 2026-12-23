@@ -63,12 +63,14 @@ A disc moves from dial A to dial B through a short channel. The exit angle on A 
 | 1 → 2 | 7 o'clock (210°) | direction to dial 1 (≈ 30°) |
 | 2 → 3 | 4 o'clock (120°) | ≈ 300° |
 | 2 → 4 | 6 o'clock (180°) | ≈ 0° |
-| 3 → 4 | 7 o'clock (210°) | ≈ 30°–60° |
-| 3 → 5 | 5 o'clock (150°) | ≈ 330° |
+| 3 → 4 | 7 o'clock (210°); built at 230° | ≈ 30°–60°; built at 65° |
+| 3 → 5 | 5 o'clock (150°) | ≈ 330°; built at 349.5° |
 | 4 → 5 | 4 o'clock (120°) | ≈ 300° |
 | 5 → tray | 8 o'clock (240°) | tray |
 
 Exit and entry angles live in one geometry config file. Steve's clock positions are approximate. The builder may nudge dial centres or angles (a few degrees) so each channel lines up visually, as long as the flow stays as above **(builder's call)**.
+
+Changed 2026-12-21 after playtesting, at Steve's request: the 3 → 4 channel moved (exit 230°, entry 65°) so it slopes down towards dial 4 instead of running level, and the 3 → 5 entry moved to 349.5° so that channel is vertical.
 
 Flow: chute(s) → 1 → 2 → {3, 4}; 3 → {4, 5}; 4 → 5; 5 → tray.
 

@@ -6,11 +6,11 @@ Status as of 2026-12-21. Start here when picking the work up in a fresh session.
 
 - All 14 tasks in the plan are built, and each passed an independent review. The game is fully playable: title screen, all three levels, the Expert loading-order setup, HUD, end screen, How to play and synthesized sound.
 - A whole-branch review and one fix wave are done.
-- Last verification, 2026-12-21, after the Beginner AI fix:
+- Last verification, 2026-12-22, after the channel-angle change:
   - `npm run typecheck`: clean
-  - `npm test`: 168/168
+  - `npm test`: 169/169
   - `npm run e2e`: 2/2
-  - The slow match (`tests/ai/match.slow.test.ts`'s 20 games, same seeds, run in four parallel parts): Expert beat Beginner 16–4–0.
+  - The slow match (`tests/ai/match.slow.test.ts`'s 20 games, same seeds, run in four parallel parts): Expert beat Beginner 18–2–0 (after the channel-angle change; 16–4–0 before it).
   - Not re-run since the earlier verification: `npm run build` (was ok), `npx playwright test --repeat-each=10` (was 20/20).
 - To run the game: `npm install`, then `npm run dev`.
 
@@ -40,13 +40,6 @@ Key documents:
    - Beginner: **fixed.** Beginner now plays Normal's greedy pick 70% of the time. Test: `beginner computer scores against a beginner opponent` in `tests/ai/levels.test.ts`.
    - Expert, still to do: look at the search and scoring with non-1–5 orders, and at whether 30 turns is too short for that level (spec §3.7 leaves 30 to playtesting).
    - Add the same kind of test for Expert on the Expert level once it's fixed.
-
-### Visual changes from playtesting (2026-12-21)
-
-Items 1–4 (slot mouths, dial numbers, knurled knobs, channel contrast) are done; see Decisions. The two left move a channel, so they change `src/engine/geometry.ts`. That geometry is frozen, so changing it means regenerating `src/ai/solvable.ts` (`scripts/check-solvability.ts`) and re-running the AI tests, including `npm run test:slow`.
-
-5. **3 → 4 channel is level.** Exit 210° on dial 3 and entry 60° on dial 4 sit at the same height (y ≈ 458), so the channel is horizontal and doesn't look like a disc would fall along it. Fix: move the exit higher on dial 3 and/or the entry lower on dial 4 (e.g. exit ~225°, entry ~75°), so the channel slopes down towards dial 4. The entry must still point back at dial 3 (spec §3.2).
-6. **3 → 5 channel leans the wrong way.** It runs from dial 3 at 150° (x ≈ 364) down to dial 5 at 345° (x ≈ 357), leaning slightly left while the exit points down-right. Fix: make it vertical, with both ends at the same x. Example: a dial-5 entry at about 349°, or change both angles to meet under dial 3.
 
 ### Minor (deferred, not blocking)
 
@@ -94,6 +87,7 @@ Jot issues and ideas from playing here, one line each; rough is fine. Each sessi
   - Each dial shows its number (the 1–5 key) on the hub, upright and static. The padlock replaces the number while the dial is locked. Hub radius is now `max(13, r × 0.19)` (was `max(11, r × 0.18)`) so the number is readable.
   - A knurled collar (fine light ridges on a dark ring) sits just outside the hub, in the turning layer, so the knob visibly turns with the dial.
   - Channels get a blurred cyan glow like the chutes, plus a crisp cyan edge (alpha 0.85) round a dark groove (`boardView.ts`).
+- **Playtest channel angles (2026-12-21), in `src/engine/geometry.ts`:** the 3 → 4 link is now exit 230°, entry 65° (was 210°/60°, a level channel); it now slopes down about 35° towards dial 4. The 3 → 5 entry is now 349.5° (was 345°), so that channel is vertical under dial 3's 150° exit. `src/ai/solvable.ts` was regenerated: all 120 orders are still solvable, difficulty 26–42 turns, median 31 (was 26–40, median 31). Spec §3.2 updated.
 - **Beginner AI (overrides spec §5's original wording, now updated):** with chance `BEGINNER_GREEDY_CHANCE` = 0.7 it plays Normal's greedy one-move pick among safe moves, otherwise a random safe move. The purely random version scored in 0 of 30 headless games. Tuning, 20 Beginner-level games per row:
   - vs a random opponent: 0.5 → mostly draws; 0.7 → computer wins 17, draws 3.
   - vs a greedy opponent: 0.7 → computer scores in 20/20 games (avg 3.3 discs), loses all 20.
