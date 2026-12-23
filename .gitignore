@@ -10,3 +10,6 @@ coverage/
 .worktrees/
 dist-test/
 test-results/
+
+# Claude Code per-machine settings
+.claude/settings.local.json
