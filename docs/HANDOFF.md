@@ -11,8 +11,9 @@ Status as of 2026-12-21. Start here when picking the work up in a fresh session.
   - `npm test`: 169/169
   - `npm run e2e`: 2/2
   - The slow match (`tests/ai/match.slow.test.ts`'s 20 games, same seeds, run in four parallel parts): Expert beat Beginner 18–2–0 (after the channel-angle change; 16–4–0 before it).
-  - Not re-run since the earlier verification: `npm run build` (was ok), `npx playwright test --repeat-each=10` (was 20/20).
+  - `npm run build`: ok (2026-12-23). Not re-run since the earlier verification: `npx playwright test --repeat-each=10` (was 20/20).
 - To run the game: `npm install`, then `npm run dev`.
+- Live at https://disc-drop.aws-playground.net since 2026-12-23. Deploy with `npm run deploy` (`scripts/deploy.sh`): it builds, then uploads to the private S3 bucket `disc-drop-aws-playground` (eu-west-2), which CloudFront distribution `E1FWFX8LKQRP1` serves over HTTPS. It uses the AWS profile `claude-code`, a scoped IAM user (sign in with `aws login --profile claude-code`). No CloudFront invalidation is needed: `index.html` is never cached, and the hashed files in `assets/` are cached for a year.
 
 Key documents:
 - `docs/superpowers/specs/2026-12-21-disc-drop-design.md`: the design. This is the binding authority.

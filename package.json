@@ -9,7 +9,8 @@
     "test": "vitest run",
     "test:slow": "vitest run --mode slow --silent=false",
     "typecheck": "tsc --noEmit",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "deploy": "bash scripts/deploy.sh"
   },
   "dependencies": {
     "pixi-filters": "^6.1.5",
