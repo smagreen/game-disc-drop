@@ -93,7 +93,9 @@ export function createSfx(muted = false): WebSfx {
       const c = ready()
       if (!c || c.currentTime - lastTick < MIN_TICK_GAP_S) return
       lastTick = c.currentTime
-      noiseBurst(c, c.currentTime, 3200, 6, 0.25, 0.018)
+      // Wide enough a band to carry some energy; about 5 dB under the clack (it was
+      // about 20 dB under, and too quiet to hear while playing).
+      noiseBurst(c, c.currentTime, 2600, 2, 0.6, 0.03)
     },
     clack() {
       const c = ready()
